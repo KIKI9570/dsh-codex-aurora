@@ -3,7 +3,7 @@
  *
  * 跑法：`node test/client.test.mjs`
  *
- * 这一版测的是**新架构**：滑条不再挂在输入框工具行，而是由 DOM 桥注入到
+ * 滑条由 DOM 桥注入到
  * 官方模型菜单的「推理等级」那一行内部（那一行同时被加高）。所有断言里最要紧的几条：
  *   · 只动那一行（官方原有的 label/value/chevron 一个不动），关菜单后**逐个还原**
  *   · 拖动真的写回官方档位；不把宿主打爆（去重 + 在途合并 + 降频）
@@ -147,12 +147,12 @@ section("2. 只动那一行：加高、折行、不碰官方原有内容");
 section("2b. 顶头适配：旋钮与滑条同高，且两端都不越界");
 {
   const { react, internals, host } = await setup();
-  eq(internals.KNOB_SIZE - internals.TRACK_HEIGHT, 4, "[2b] 旋钮比轨道高 4px（实机 40 vs 36，上下各溢出 2px）");
+  eq(internals.KNOB_SIZE - internals.TRACK_HEIGHT, 4, "[2b] 旋钮比轨道高 4px（官方 28 vs 24，上下各溢出 2px）");
   eq(internals.KNOB_RADIUS, internals.KNOB_SIZE / 2, "[2b] 半径 = 直径的一半");
   eq(internals.knobOffsetOf(0), "calc(14px + 0 * (100% - 28px))", "[2b] pct=0 时圆心落在左端半径处");
   eq(internals.knobOffsetOf(1), "calc(14px + 1 * (100% - 28px))", "[2b] pct=1 时圆心落在右端半径处");
-  ok(internals.CSS.indexOf(".ces-knob{") > 0, "[2b] 有旋钮规则");
-  const knobCss = internals.CSS.slice(internals.CSS.indexOf(".ces-knob{"), internals.CSS.indexOf("}", internals.CSS.indexOf(".ces-knob{")));
+  ok(internals.CSS.indexOf(".ces-knob{position:absolute") > 0, "[2b] 有旋钮规则");
+  const knobCss = internals.CSS.slice(internals.CSS.indexOf(".ces-knob{position:absolute"), internals.CSS.indexOf("}", internals.CSS.indexOf(".ces-knob{position:absolute")));
   ok(knobCss.indexOf("border-radius:50%") > 0, "[2b] 旋钮是正圆（border-radius:50%）");
   ok(knobCss.indexOf(`width:${internals.KNOB_SIZE}px;height:${internals.KNOB_SIZE}px`) > 0, "[2b] 旋钮盒子是等宽高的正方形（配合 50% 圆角才是圆）");
   ok(knobCss.indexOf(`margin:${-internals.KNOB_RADIUS}px 0 0 ${-internals.KNOB_RADIUS}px`) > 0, "[2b] 用 margin 把圆心对准计算出的 left");
@@ -422,7 +422,7 @@ section("9. 快照身份稳定（否则 uSES 会把渲染打成死循环）");
   ok(react.find("track") !== null, "[9] 滑条仍然在渲染路径上");
 }
 
-section("10. 只有最高档是紫色；星点匀速横移、亮度恒定");
+section("10. 只有最高档是紫色；星点各自游走、亮度恒定");
 {
   const { react, internals, host } = await setup();
   const T = 1 / 3;
@@ -433,57 +433,97 @@ section("10. 只有最高档是紫色；星点匀速横移、亮度恒定");
   eq(react.find("root").getAttribute("data-energy"), "0", "[10] high 档：紫层关闭（只有最高档才开）");
   eq(react.find("root").style["--ces-energy"], "0", "[10] high 档能量强度 = 0");
   eq(react.findAll("particle").length, 0, "[10] high 档没有星点");
-  eq(react.find("fill").style.background, BLUE, "[10] high 档填充是纯蓝 #339CFF");
+  eq(react.find("stars"), null, "[10] high 档连星点层都不渲染");
+  const fillCss = internals.CSS.slice(internals.CSS.indexOf(".ces-fill{"), internals.CSS.indexOf("}", internals.CSS.indexOf(".ces-fill{")));
+  ok(fillCss.indexOf(`background:${BLUE}`) > 0, "[10] 填充永远是纯蓝 #339CFF（紫色只来自最高档层）");
+  eq(react.find("fill").style.background, undefined, "[10] 填充的颜色不随档位内联切换");
 
-  // ── 纯函数：只有 pct=1 是紫
-  eq(internals.fillColorFor(0), BLUE, "[10] pct=0 蓝");
-  eq(internals.fillColorFor(T), BLUE, "[10] 第二档蓝");
-  eq(internals.fillColorFor(H), BLUE, "[10] high 档也是蓝（不再随位置混紫）");
-  eq(internals.fillColorFor(0.9), BLUE, "[10] 逼近最高档仍是蓝");
-  eq(internals.fillBackgroundFor(H), BLUE, "[10] 非最高档填充是纯色，不是渐变");
-  ok(internals.fillBackgroundFor(1).indexOf("linear-gradient(90deg,#2e49c8") === 0, "[10] 最高档填充 = 静止紫渐变（实机截图量取：深蓝→亮紫→中紫）");
+  // ── 纯函数：只有 pct=1 才算最高档
+  eq(internals.energyFor(0), 0, "[10] pct=0 不是最高档");
   eq(internals.energyFor(T), 0, "[10] 第二档能量 0");
   eq(internals.energyFor(H), 0, "[10] high 档能量 0");
   eq(internals.energyFor(0.9), 0, "[10] 0.9 仍不算最高档");
   eq(internals.energyFor(1), 1, "[10] 最高档能量 1");
+  eq(internals.MAX_FILL_GRADIENT, "linear-gradient(90deg,#3c6ffc 0%,#924ff7 55%,#6a5ef9 100%)", "[10] 最高档底色 = 官方的静止渐变（蓝60%紫 → 紫55% → 紫72%蓝）");
 
-  // ── 颜色"轻微变化"= 两层极光各自摆动，周期互不成整数比
-  ok(internals.CSS.indexOf(".ces-aurora{") > 0, "[10] 有极光（亮）层");
-  ok(internals.CSS.indexOf(".ces-shade{") > 0, "[10] 有极光（暗）层");
-  ok(internals.CSS.indexOf("@keyframes ces-aurora-sway") > 0, "[10] 亮层有摆动关键帧");
-  ok(internals.CSS.indexOf("@keyframes ces-shade-sway") > 0, "[10] 暗层有摆动关键帧");
-  ok(/ces-aurora-sway 27s/.test(internals.CSS), "[10] 亮层 27s 摆一趟");
-  ok(/ces-shade-sway 41s/.test(internals.CSS), "[10] 暗层 41s 摆一趟（与 27 不成整数比）");
-  ok(/ces-aurora-sway[^;]*alternate/.test(internals.CSS), "[10] 是来回摆（alternate），不是单向循环");
-  ok(internals.CSS.indexOf("mix-blend-mode:screen") > 0, "[10] 亮层用 screen 叠色（白色叠会发灰）");
-  ok(internals.AURORA_GLOW.indexOf("radial-gradient") === 0, "[10] 亮层是柔光斑（radial）");
+  // ── 极光：一层灰度光斑，luminosity 混合（只有亮度在流动）
+  const auroraCss = internals.CSS.slice(internals.CSS.indexOf(".ces-aurora{"), internals.CSS.indexOf("}", internals.CSS.indexOf(".ces-aurora{")));
+  ok(auroraCss.indexOf("mix-blend-mode:luminosity") > 0, "[10] 极光用 luminosity 混合（与官方画布相同）");
+  ok(auroraCss.indexOf("width:100cqw") > 0, "[10] 极光层锚定整条轨道（紫层窗口变窄时不压缩）");
+  eq(internals.AURORA_BLOBS.length, 12, "[10] 12 个光斑（与官方着色器一致）");
+  const rules = internals.AURORA_CSS.match(/\.ces-blob-\d+\{/g) ?? [];
+  eq(rules.length, 12, "[10] 每个光斑一条规则");
+  const keyframes = internals.AURORA_CSS.match(/@keyframes ces-blob-/g) ?? [];
+  eq(keyframes.length, 36, "[10] 每个光斑三条关键帧（横向 / 纵向 / 脉动）");
+  ok(internals.AURORA_CSS.indexOf("opacity") > 0 && internals.AURORA_CSS.indexOf("translate:0") > 0 && internals.AURORA_CSS.indexOf("translateX(") > 0, "[10] 三条动画分别用 transform / translate / opacity，互不覆盖");
+  // 单程时长 = π/ω（alternate 来回才是一个周期）→ 周期与官方着色器一致
+  const x1 = internals.AURORA_BLOBS[1];
+  const dur1 = parseFloat((internals.AURORA_CSS.match(/ces-blob-x-1 ([\d.]+)s/) ?? [])[1]);
+  near(dur1, Math.PI / x1[4], "[10] 横向摆动周期 = 2π/ω（官方着色器 ω=" + x1[4] + "）", 0.01);
 
-  // ── 星点：**没有亮灭**，只做匀速位移
-  ok(internals.CSS.indexOf("@keyframes ces-star-fade") < 0, "[10] 淡入淡出关键帧已删除（实机没有亮灭）");
-  ok(internals.CSS.indexOf("@keyframes ces-star-scale") < 0, "[10] 缩放关键帧已删除");
-  ok(internals.CSS.indexOf("@keyframes ces-star-twinkle") < 0, "[10] 旧 twinkle 关键帧已删除");
+  // 相位（负延迟）与官方着色器一致：奇数号 x=sin、y=cos；偶数号 x=cos、y=sin
+  const anim = (i, axis) => (internals.AURORA_CSS.match(new RegExp(`ces-blob-${axis}-${i} ([\\d.]+)s ease-in-out (-?[\\d.]+)s`)) ?? []).slice(1).map(Number);
+  const [x0d, x0l] = anim(0, "x"), [y0d, y0l] = anim(0, "y"), [x1d, x1l] = anim(1, "x"), [y1d, y1l] = anim(1, "y");
+  near(x0l, -x0d / 2, "[10c] 奇数号横向从 sin 起（延迟 = -半个单程）", 0.011);
+  eq(y0l, 0, "[10c] 奇数号纵向从 cos 起（无延迟）");
+  near(x1l, -x1d, "[10c] 偶数号横向从 cos 起（延迟 = -一个单程）", 0.011);
+  near(y1l, -y1d * 1.5, "[10c] 偶数号纵向从 sin 起（延迟 = -1.5 个单程）", 0.011);
+  ok(/ces-blob-x-0\{from\{transform:translateX\(-18\.00cqw\)\}/.test(internals.AURORA_CSS), "[10c] 横向摆幅 = 官方摆幅（0.18 → ±18cqw）");
+
+  // ── 星点：**没有亮灭**，只做位移
   ok(internals.CSS.indexOf("@keyframes ces-star-drift") > 0, "[10] 内层二次位移的关键帧在");
   const driftKey = internals.CSS.slice(internals.CSS.indexOf("@keyframes ces-star-drift"), internals.CSS.indexOf("}", internals.CSS.indexOf("@keyframes ces-star-drift")) + 400);
   ok(driftKey.indexOf("opacity") < 0, "[10] 位移关键帧不碰 opacity（亮度恒定）");
   ok(internals.WANDER_CSS.indexOf("opacity") < 0, "[10] 游走关键帧也不碰 opacity");
-  ok(internals.CSS.indexOf("ces-energy__edge") < 0, "[10] 旋钮侧固定高光已删除（实机是整条在变，不是端点固定）");
-  ok(react.find("edge") == null, "[10] 渲染里没有固定高光节点");
 
-  // ── 拖到最高档：紫层开启 + 极光层 + 星带
+  // ── 打开菜单时就停在最高档：紫层直接显示（不擦入）、星点直接在场
+  const opened = await setup({ host: { effort: "max" }, menu: { effortLabel: "Max" } });
+  eq(opened.react.find("energy").getAttribute("data-reveal"), null, "[10] 打开即最高档：不播放擦入");
+  eq(opened.react.find("stars-in").getAttribute("data-phase"), "on", "[10] 打开即最高档：星点直接在场");
+  eq(opened.react.findAll("blob").length, 12, "[10] 极光的 12 个光斑都在");
+  eq(internals.AURORA_BASE, 135, "[10] 极光底色灰度 = 录屏校准值 135");
+  eq(internals.AURORA_ALPHA, 0.9, "[10] 光斑叠色强度 = 录屏校准值 0.9");
+  eq(internals.AURORA_RADIUS, 0.345, "[10] 光斑横向半径 = 录屏校准值 0.345");
+  // 叠放顺序：按中心 x 从左到右（越靠右的越后画、在上面）
+  const order = opened.react.findAll("blob").map((n) => Number(String(n.className).match(/ces-blob-(\d+)/)[1]));
+  eq(order.join(","), "11,5,0,6,1,7,2,8,3,9,4,10", "[10] 光斑按中心 x 从左到右叠放");
+
+  // ── 拖到最高档：紫层开启 + 从右向左擦入 + 星点进场
   track(react).fire("onPointerDown", { clientX: 300 - internals.KNOB_RADIUS, pointerId: 1 });
   track(react).fire("onPointerUp", {});
   await settle();
   eq(react.find("root").getAttribute("data-energy"), "1", "[10] 最高档：紫层开启");
   eq(react.find("root").style["--ces-energy"], "1", "[10] 最高档能量强度 = 1");
-  eq(react.find("fill").style.background, internals.MAX_FILL_GRADIENT, "[10] 最高档填充 = 静止紫渐变");
+  eq(react.find("energy").getAttribute("data-reveal"), "a", "[10] 用户拖到最高档：紫层播放擦入");
+  eq(react.find("stars-in").getAttribute("data-phase"), "entering", "[10] 用户拖到最高档：星点进场");
   eq(react.find("energy").style.width, react.find("fill").style.width, "[10] 紫层宽度 = 填充宽度");
-  ok(react.find("aurora") !== null, "[10] 渲染出了极光（亮）层");
-  ok(react.find("shade") !== null, "[10] 渲染出了极光（暗）层");
+  ok(react.find("aurora") !== null, "[10] 渲染出了极光层");
   eq(react.find("stars").style.width, react.find("fill").style.width, "[10] 星点层与填充层同宽");
+
+  // ── 离开最高档：星点向左飞出，1.6s 后卸载；紫层直接淡出
+  track(react).fire("onPointerDown", { clientX: 100, pointerId: 1 });
+  track(react).fire("onPointerUp", {});
+  await settle();
+  eq(react.find("root").getAttribute("data-energy"), "0", "[10] 离开最高档：紫层关闭");
+  eq(react.find("stars-in").getAttribute("data-phase"), "exiting", "[10] 离开最高档：星点进入离场（向左飞出）");
+  await wait(opened.internals.STAR_EXIT_MS + 60);
+  await settle();
+  eq(react.find("stars"), null, "[10] 离场播完后星点层卸载（不留残影）");
+
+  // 再次拖到最高档：换用另一条关键帧，擦入重播
+  track(react).fire("onPointerDown", { clientX: 300, pointerId: 1 });
+  track(react).fire("onPointerUp", {});
+  await settle();
+  eq(react.find("energy").getAttribute("data-reveal"), "b", "[10] 再次到达最高档：擦入重播（a/b 轮流）");
+
+  // 回到 high 档继续测星点
+  track(react).fire("onPointerDown", { clientX: 300 - internals.KNOB_RADIUS, pointerId: 1 });
+  track(react).fire("onPointerUp", {});
+  await settle();
 
   // ── 每颗星：各自一条游走路径（不是整条横穿），亮度恒定
   const stars = react.findAll("star");
-  eq(stars.length, internals.STAR_COUNT, `[10] 星点 ${internals.STAR_COUNT} 颗（实机截图数出来约 12 颗）`);
+  eq(stars.length, internals.STAR_COUNT, `[10] 星点 ${internals.STAR_COUNT} 颗`);
   const names = stars.map((n) => n.style.animationName);
   eq(new Set(names).size, names.length, "[10] 每颗星挂的是**各自**的 @keyframes（路径互不相同）");
   ok(names.every((v) => /^ces-wander-\d+$/.test(String(v))), "[10] 动画名是生成的 ces-wander-N");
@@ -498,11 +538,10 @@ section("10. 只有最高档是紫色；星点匀速横移、亮度恒定");
   ok(wdurs.every((d) => d > 12 && d < 22), `[10] 游走周期 13~21s（${wdurs.map((d) => d.toFixed(1)).join(" / ")}）`);
   ok(stars.every((n) => parseFloat(n.style.animationDelay) < 0), "[10] 相位用负延迟错开");
   ok(stars.every((n) => String(n.style.animationDuration).endsWith("s")), "[10] 时长内联（真宿主里变量传计时会失效）");
-  ok(/animation-timing-function:ease-in-out/.test(internals.CSS), "[10] 缓入缓出（不是匀速横移）");
-  ok(internals.CSS.indexOf("translate3d(-50%") < 0, "[10] 不再有整条横穿的关键帧");
+  ok(/animation-timing-function:ease-in-out/.test(internals.CSS), "[10] 游走是缓入缓出");
 
   // 每颗星只在自己那一小块里动：幅度上限 9px 横 / 3.5px 纵
-  ok(internals.PARTICLES.every((q) => q.ampX >= 5 && q.ampX <= 9), "[10] 横向游走幅度 5~9px（不是横穿整条轨道）");
+  ok(internals.PARTICLES.every((q) => q.ampX >= 5 && q.ampX <= 9), "[10] 横向游走幅度 5~9px");
   ok(internals.PARTICLES.every((q) => q.ampY >= 2.5 && q.ampY <= 3.5), "[10] 纵向游走幅度 2.5~3.5px");
   // 纵向范围 + 幅度 + 半径 必须留在条子内（轨道 24px）
   const trackH = internals.TRACK_HEIGHT;
@@ -566,6 +605,66 @@ section("10b. 系统「减少动态效果」下是放缓，不是冻住");
   const css = reduced.internals.CSS;
   ok(css.indexOf("@media (prefers-reduced-motion: reduce)") > 0, "[10b] 有 reduced-motion 媒体查询");
   ok(!/\.ces-star__dot\{animation:none\}/.test(css), "[10b] 不再把动画整个关掉");
+  // 「减少动态效果」下：吸附 / 擦入 / 进出 / 极光全部直接到位（与官方一致）
+  const media = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
+  ok(/\.ces-knob\b[^}]*transition:none/.test(media) && /\.ces-knob\b[^}]*animation:none/.test(media), "[10b] 减少动态效果：旋钮不做弹簧吸附");
+  ok(/\.ces-blob\b[^}]*animation:none/.test(media), "[10b] 减少动态效果：极光停住");
+  ok(/\.ces-energy\[data-reveal\][^}]*animation:none/.test(media), "[10b] 减少动态效果：紫层不擦入");
+  ok(/\.ces-stars__in\[data-phase\][^}]*animation:none/.test(media), "[10b] 减少动态效果：星点不做进场 / 离场动画");
+  // 星点离场不播动画，所以必须立刻卸载，否则会留在原地
+  track(reduced.react).fire("onPointerDown", { clientX: 100, pointerId: 1 });
+  track(reduced.react).fire("onPointerUp", {});
+  await settle();
+  eq(reduced.react.find("stars"), null, "[10b] 减少动态效果：离开最高档时星点层立刻卸载");
+}
+
+section("10c. 旋钮 / 填充用弹簧吸附到档位（不瞬移），拖动中才跟手");
+{
+  const { react, internals } = await setup();
+  // 弹簧曲线：官方 framer-motion stiffness 300 / damping 27 / mass 1 的解析解，取 0.6s、25 段
+  const ease = internals.SPRING_EASE.match(/^linear\(([^)]*)\)$/);
+  ok(ease !== null, "[10c] 吸附曲线是 linear()（浏览器原生支持才写这个）");
+  const pts = ease[1].split(",").map((v) => parseFloat(v));
+  eq(pts.length, 26, "[10c] 曲线取 25 段");
+  eq(pts[0], 0, "[10c] 起点 0");
+  eq(pts[pts.length - 1], 1, "[10c] 终点 1");
+  ok(pts[5] > 0.55 && pts[5] < 0.65, `[10c] 0.12s 时已走 ${(pts[5] * 100).toFixed(0)}%（约 0.1s 走完六成，与解析解 0.594 一致）`);
+  const peak = Math.max(...pts);
+  ok(peak > 1.015 && peak < 1.025, `[10c] 峰值 ${peak.toFixed(4)}（解析解过冲 2.01%）`);
+  const peakIndex = pts.indexOf(peak);
+  ok(pts.slice(peakIndex).every((v, i, a) => i === 0 || v <= a[i - 1] + 1e-9), "[10c] 过冲之后单调回落");
+  ok(pts.slice(11).every((v) => Math.abs(v - 1) < 0.03), "[10c] 0.26s 之后收敛在 ±3% 以内（峰值在 0.29s）");
+
+  const knobCss = internals.CSS.slice(internals.CSS.indexOf(".ces-knob{position:absolute"), internals.CSS.indexOf("}", internals.CSS.indexOf(".ces-knob{position:absolute")));
+  ok(knobCss.indexOf("transition:left .6s") > 0, "[10c] 旋钮位置有 .6s 过渡（不瞬移）");
+  ok(knobCss.indexOf(internals.SPRING_EASE) > 0, "[10c] 过渡用弹簧曲线");
+  const fillCss = internals.CSS.slice(internals.CSS.indexOf(".ces-fill{"), internals.CSS.indexOf("}", internals.CSS.indexOf(".ces-fill{")));
+  ok(fillCss.indexOf("transition:width .6s") > 0 && fillCss.indexOf(internals.SPRING_EASE) > 0, "[10c] 填充宽度同步用弹簧（与旋钮不脱节）");
+
+  // 按下（还没移动）：目标立刻改到按下处，但仍在弹簧过渡里
+  eq(react.find("track").getAttribute("data-dragging"), "0", "[10c] 初始不在拖动");
+  track(react).fire("onPointerDown", { clientX: 200, pointerId: 1 });
+  await settle();
+  eq(react.find("track").getAttribute("data-dragging"), "0", "[10c] 按下瞬间不算跟手（仍是弹簧过渡）");
+  eq(react.find("knob").style.left, internals.knobOffsetOf(0.6838), "[10c] 按下：旋钮目标 = 按下处（200/300 → 68.4%）");
+  // 移动：关掉过渡，旋钮跟手
+  track(react).fire("onPointerMove", { clientX: 230 });
+  await settle();
+  eq(react.find("track").getAttribute("data-dragging"), "1", "[10c] 开始拖动：关掉过渡，旋钮跟手");
+  eq(react.find("knob").style.left, internals.knobOffsetOf(0.7941), "[10c] 拖动中：旋钮落在指针处（230/300 → 79.4%）");
+  eq(react.find("fill").style.width, internals.fillWidthOf(0.7941), "[10c] 拖动中：填充跟着指针走");
+  ok(internals.CSS.indexOf(".ces-track[data-dragging='1'] .ces-knob{transition:none}") > 0, "[10c] 拖动中的旋钮确实没有过渡");
+  // 松手：回到弹簧，吸附到最近档位（79.4% → high = 2/3）
+  track(react).fire("onPointerUp", {});
+  await settle();
+  eq(react.find("track").getAttribute("data-dragging"), "0", "[10c] 松手：恢复弹簧过渡");
+  eq(react.find("knob").style.left, internals.knobOffsetOf(2 / 3), "[10c] 松手后吸附到最近档位（79.4% → high）");
+  eq(react.find("fill").style.width, internals.fillWidthOf(2 / 3), "[10c] 填充终点与旋钮一致");
+  // 键盘切档：同样走弹簧
+  track(react).fire("onKeyDown", { key: "ArrowRight" });
+  eq(react.find("track").getAttribute("data-dragging"), "0", "[10c] 键盘切档不进入跟手模式");
+  await settle();
+  eq(react.find("knob").style.left, internals.knobOffsetOf(1), "[10c] 键盘切档后旋钮目标 = 新档位");
 }
 
 section("11. 结构上不存在消息注入（防同类插件的致命 bug）");
@@ -655,7 +754,6 @@ section("14. 官方数值文字（Max / High）的颜色");
   ok(contrast(top, DARK_BG) >= 3, `[14] 最高档对深色底对比度 ${contrast(top, DARK_BG).toFixed(2)}:1 ≥3（深色主题读得清）`);
   ok(contrast(rgb(internals.valueColorFor(0)), WHITE) >= 3, "[14] 最左端的蓝对白底也够（≥3）");
   const sum = (s) => rgb(s).reduce((a, b) => a + b, 0);
-  ok(sum(internals.valueColorFor(1)) > sum(internals.fillColorFor(1)), "[14] 数值颜色比填充末尾的深紫更亮（文字不能用深紫）");
   ok(sum(internals.valueColorFor(1)) > sum(internals.valueColorFor(H)), "[14] 最高档比 high 更亮（越往右越通电）");
 
   // 拖到最高档 → 文字变成紫罗兰
@@ -750,7 +848,7 @@ section("16. Off 档保持官方灰 + 刻度点更小更淡");
 
   // 真场景：当前档位 = off，且席按钮上也写着 Off
   const off = await setup({ host: { effort: "off" }, menu: { effortLabel: "Off" } });
-  eq(off.react.find("root").getAttribute("data-energy"), "0", "[16] off 档没有能量层（纯蓝、无星云无粒子）");
+  eq(off.react.find("root").getAttribute("data-energy"), "0", "[16] off 档没有能量层（纯蓝、无星点）");
   eq(off.react.findAll("particle").length, 0, "[16] off 档没有粒子");
   eq(off.menu.effortValueEl.style.color, "", "[16] 菜单里那一行的数值文字：灰（不写内联色）");
   eq(off.menu.seatEffortEl.style.color, "", "[16] 收起态席按钮上的档位文字：灰（不写内联色）");

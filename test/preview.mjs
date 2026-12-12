@@ -41,6 +41,6 @@ writeFileSync(new URL("../preview_dump.html", import.meta.url), `<!doctype html>
   .wrap{width:300px}
   ${internals.CSS}
 </style></head><body><div class="wrap">${body}</div></body></html>`);
-console.log("parts:", bundle.react.findAll("particle").length, "fields:", bundle.react.findAll("starfield").length);
+console.log("parts:", bundle.react.findAll("particle").length);
 console.log("html bytes", body.length);
 console.log(body.slice(0,900));
