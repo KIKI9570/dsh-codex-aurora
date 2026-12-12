@@ -1,6 +1,6 @@
 {
   "name": "dsh-codex-aurora",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "private": true,
   "description": "Codex 风格的推理等级滑条：普通档位纯蓝，只有最高档是紫罗兰渐变 + 缓慢游走的极光 + 星点",
   "license": "MIT",
