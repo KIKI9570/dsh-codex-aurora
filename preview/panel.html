@@ -6,16 +6,16 @@
   几何（1x CSS px）
     轨道 24、旋钮 Ø28（上下各溢出 2px）；旋钮圆心行程 = 宽 − 28
     填充宽度 = 圆心 + 半径 − 2px，右端圆弧才与旋钮嵌套
-    刻度点 Ø3，每档一个；已填充 = 白色 18%，未填充 = 黑 20%（深色模式 白 28%）
+    刻度点 Ø3，每档一个；已填充 = 白色 30%（官方录屏实测约 30%），未填充 = 黑 20%（深色模式 白 28%）
 
   颜色
-    普通档填充 #339CFF（纯色）；最高档 = 官方静止渐变 #3C6FFC → #924FF7 55% → #6A5EF9
+    普通档填充 #0285FF（官方纯色）；最高档 = 官方静止渐变 #3C6FFC → #924FF7 55% → #6A5EF9
     极光 = 12 个灰度光斑做 luminosity 混合（只有亮度在流动），轨迹照搬官方着色器；
       底色灰度 135 / 强度 0.9 / 半径 0.345 是对照录屏统计量校准出来的
 
   动画
     旋钮与填充用弹簧吸附到档位（官方 stiffness 300 / damping 27）
-    拖到最高档：紫层 2s 从右向左擦入，星点延后滑入；离开：星点向左飞出后淡出
+    拖到最高档：紫层 2s 从右向左擦入，星点延后滑入；离开：紫层与星点 0.3s 淡出（官方没有飞出动画）
     星点各自在自己的小区域里缓慢游走，亮度恒定
 -->
 <html lang="zh-CN">
@@ -33,7 +33,7 @@
     --text:#1a1c1f;
     --sub:#8a8a8e;
     --icon:#b9b9bd;
-    --accent:#339cff;
+    --accent:#0285ff;
     --accent-max:#924ff7;
     --chip:#f1f1f3;
     --send:#8e8e93;
@@ -156,19 +156,16 @@
   .blob{position:absolute;pointer-events:none}
 
   /* ---------- 星点 ---------- */
-  /* 外层是与填充同宽的窗口（跟着弹簧走、裁掉飞出去的星点），内层做进场 / 离场动画 */
+  /* 外层是与填充同宽的窗口（跟着弹簧走），内层做进场动画；离开最高档时整层随紫层一起 .3s 淡出 */
   .stars{
     position:absolute;top:0;left:0;bottom:0;width:0;
     border-radius:999px;overflow:hidden;pointer-events:none;display:none;
-    transition:width .6s;transition-timing-function:var(--spring);
+    transition:opacity .3s ease,width .6s;transition-timing-function:ease,var(--spring);
   }
   .stars[data-phase]{display:block}
   .stars-in{position:absolute;inset:0}
   .stars-in[data-phase="entering"]{animation:stars-in .35s cubic-bezier(.42,0,.58,1) .15s both}
   @keyframes stars-in{from{opacity:0;transform:translateX(28px)}to{opacity:1;transform:none}}
-  .stars-in[data-phase="exiting"]{animation:stars-out-x 1.55s linear both,stars-out-o 1.55s linear both}
-  @keyframes stars-out-x{0%,12.9%{transform:translateX(0);animation-timing-function:cubic-bezier(.42,0,1,1)}100%{transform:translateX(-110px)}}
-  @keyframes stars-out-o{0%,64.5%{opacity:1;animation-timing-function:cubic-bezier(.42,0,1,1)}100%{opacity:0}}
   /* 每颗星在自己的小区域里缓慢游走，关键帧由 JS 按星生成 */
   .star{
     position:absolute;width:var(--s);height:var(--s);
@@ -200,7 +197,7 @@
     border-radius:50%;background:var(--tick);pointer-events:none;
     transition:background .18s ease;
   }
-  .tick[data-on="1"]{background:rgba(255,255,255,.18)}
+  .tick[data-on="1"]{background:rgba(255,255,255,.3)}
 
   /* ---------- 旋钮 ---------- */
   .knob{
@@ -344,7 +341,6 @@
   const KNOB = 28;          // 旋钮直径（轨道 24，上下各溢出 2px）
   const RADIUS = KNOB / 2;
   const TRACK_H = 24;
-  const STAR_EXIT_MS = 1600;
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   const stage   = document.getElementById("stage");
@@ -460,8 +456,7 @@
   let index = 2;            // 当前生效档位
   let open = true;
   let reveal = 0;           // 用户刚选到最高档的次数（>0 时紫层擦入）
-  let phase = "off";        // 星点层：off / on / entering / exiting
-  let exitTimer = 0;
+  let phase = "off";        // 星点层：off / on / entering
   const DEFAULT_INDEX = 2;
 
   /* 位置：0..1 —— 旋钮圆心在 [RADIUS, W-RADIUS] 之间移动；过渡交给 CSS 弹簧 */
@@ -481,8 +476,6 @@
   }
 
   function setPhase(next) {
-    clearTimeout(exitTimer);
-    if (next === "exiting" && reduced) next = "off";   // 不播离场动画，直接卸载
     phase = next;
     if (next === "off") {
       stars.removeAttribute("data-phase");
@@ -491,7 +484,6 @@
     }
     stars.dataset.phase = next;
     starsIn.dataset.phase = next;
-    if (next === "exiting") exitTimer = setTimeout(() => setPhase("off"), STAR_EXIT_MS);
   }
 
   /* ---------- 档位切换 ---------- */
@@ -511,7 +503,7 @@
     if (t.max && was !== i && !opts.initial) reveal += 1;
     if (reveal > 0) ultra.dataset.reveal = reveal % 2 ? "a" : "b";
     else delete ultra.dataset.reveal;
-    setPhase(t.max ? (reveal > 0 ? "entering" : "on") : (phase === "off" ? "off" : "exiting"));
+    setPhase(t.max ? (reveal > 0 ? "entering" : "on") : "off");
     document.querySelectorAll("#tierBtns button").forEach((b, k) => {
       b.setAttribute("aria-pressed", String(k === i));
     });

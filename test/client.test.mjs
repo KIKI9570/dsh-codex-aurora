@@ -427,7 +427,7 @@ section("10. 只有最高档是紫色；星点各自游走、亮度恒定");
   const { react, internals, host } = await setup();
   const T = 1 / 3;
   const H = 2 / 3;
-  const BLUE = "rgb(51,156,255)";
+  const BLUE = "rgb(2,133,255)";
 
   // ── 初始停在 high（4 档模型 pct=2/3）：**不是紫色**、没有星点
   eq(react.find("root").getAttribute("data-energy"), "0", "[10] high 档：紫层关闭（只有最高档才开）");
@@ -435,7 +435,7 @@ section("10. 只有最高档是紫色；星点各自游走、亮度恒定");
   eq(react.findAll("particle").length, 0, "[10] high 档没有星点");
   eq(react.find("stars"), null, "[10] high 档连星点层都不渲染");
   const fillCss = internals.CSS.slice(internals.CSS.indexOf(".ces-fill{"), internals.CSS.indexOf("}", internals.CSS.indexOf(".ces-fill{")));
-  ok(fillCss.indexOf(`background:${BLUE}`) > 0, "[10] 填充永远是纯蓝 #339CFF（紫色只来自最高档层）");
+  ok(fillCss.indexOf(`background:${BLUE}`) > 0, "[10] 填充永远是官方纯蓝 #0285FF（紫色只来自最高档层）");
   eq(react.find("fill").style.background, undefined, "[10] 填充的颜色不随档位内联切换");
 
   // ── 纯函数：只有 pct=1 才算最高档
@@ -500,15 +500,14 @@ section("10. 只有最高档是紫色；星点各自游走、亮度恒定");
   ok(react.find("aurora") !== null, "[10] 渲染出了极光层");
   eq(react.find("stars").style.width, react.find("fill").style.width, "[10] 星点层与填充层同宽");
 
-  // ── 离开最高档：星点向左飞出，1.6s 后卸载；紫层直接淡出
+  // ── 离开最高档：紫层淡出，星点立即消失（官方录屏：没有飞出动画）
   track(react).fire("onPointerDown", { clientX: 100, pointerId: 1 });
   track(react).fire("onPointerUp", {});
   await settle();
   eq(react.find("root").getAttribute("data-energy"), "0", "[10] 离开最高档：紫层关闭");
-  eq(react.find("stars-in").getAttribute("data-phase"), "exiting", "[10] 离开最高档：星点进入离场（向左飞出）");
-  await wait(opened.internals.STAR_EXIT_MS + 60);
-  await settle();
-  eq(react.find("stars"), null, "[10] 离场播完后星点层卸载（不留残影）");
+  eq(react.find("stars"), null, "[10] 离开最高档：星点层立刻卸载（官方没有离场动画）");
+  ok(internals.CSS.indexOf("ces-stars-out") < 0, "[10] 样式表里没有星点离场动画");
+  ok(/\.ces-stars\{[^}]*transition:opacity \.3s ease/.test(internals.CSS), "[10] 星点层窗口与紫层同步 .3s 淡出");
 
   // 再次拖到最高档：换用另一条关键帧，擦入重播
   track(react).fire("onPointerDown", { clientX: 300, pointerId: 1 });
@@ -610,12 +609,7 @@ section("10b. 系统「减少动态效果」下是放缓，不是冻住");
   ok(/\.ces-knob\b[^}]*transition:none/.test(media) && /\.ces-knob\b[^}]*animation:none/.test(media), "[10b] 减少动态效果：旋钮不做弹簧吸附");
   ok(/\.ces-blob\b[^}]*animation:none/.test(media), "[10b] 减少动态效果：极光停住");
   ok(/\.ces-energy\[data-reveal\][^}]*animation:none/.test(media), "[10b] 减少动态效果：紫层不擦入");
-  ok(/\.ces-stars__in\[data-phase\][^}]*animation:none/.test(media), "[10b] 减少动态效果：星点不做进场 / 离场动画");
-  // 星点离场不播动画，所以必须立刻卸载，否则会留在原地
-  track(reduced.react).fire("onPointerDown", { clientX: 100, pointerId: 1 });
-  track(reduced.react).fire("onPointerUp", {});
-  await settle();
-  eq(reduced.react.find("stars"), null, "[10b] 减少动态效果：离开最高档时星点层立刻卸载");
+  ok(/\.ces-stars__in\[data-phase\][^}]*animation:none/.test(media), "[10b] 减少动态效果：星点不做进场动画");
 }
 
 section("10c. 旋钮 / 填充用弹簧吸附到档位（不瞬移），拖动中才跟手");
@@ -727,7 +721,7 @@ section("14. 官方数值文字（Max / High）的颜色");
   ok(!menu.modelValueEl.style.color, "[14] 另一行（模型）的数值颜色不动 —— 只碰推理等级那一行");
 
   // 颜色随位置走：蓝 → 紫罗兰
-  eq(internals.valueColorFor(0), "rgb(46,147,245)", "[14] 最左端 = 蓝");
+  eq(internals.valueColorFor(0), "rgb(2,103,204)", "[14] 最左端 = 蓝（比填充的 #0285FF 深一档，保证对比度）");
   eq(internals.valueColorFor(1), "rgb(146,79,247)", "[14] 最高档 = 紫罗兰（不是看不见的深紫，也不是发虚的亮紫）");
   const rgb = (s) => s.match(/\d+/g).map(Number);
   const low = rgb(internals.valueColorFor(0));
@@ -843,7 +837,7 @@ section("16. Off 档保持官方灰 + 刻度点更小更淡");
   ok(!internals.isOffLevel(null) && !internals.isOffLevel(undefined), "[16] 空值不误判");
   // 颜色：off 档给空串 = 不写内联色 = 官方原本的灰
   eq(internals.valueColorFor(0, OFF), "", "[16] off 档 → 空串（不写内联色，保持官方灰）");
-  eq(internals.valueColorFor(0, LOW), "rgb(46,147,245)", "[16] 首档不是 off（比如只有 Low/High/Max）时照常给蓝");
+  eq(internals.valueColorFor(0, LOW), "rgb(2,103,204)", "[16] 首档不是 off（比如只有 Low/High/Max）时照常给蓝");
   eq(internals.valueColorFor(1, OFF), "", "[16] 即便位置在最右，只要档位是 off 就是灰的");
 
   // 真场景：当前档位 = off，且席按钮上也写着 Off
@@ -867,7 +861,7 @@ section("16. Off 档保持官方灰 + 刻度点更小更淡");
   const tickCss = internals.CSS.slice(internals.CSS.indexOf(".ces-tick{"), internals.CSS.indexOf("}", internals.CSS.indexOf(".ces-tick{")));
   ok(tickCss.indexOf("width:3px;height:3px") > 0, "[16] 刻度点 5px → 3px（更小）");
   ok(tickCss.indexOf("26%,transparent") > 0, "[16] 未达到的刻度 38% → 26%（更淡）");
-  ok(internals.CSS.indexOf(".ces-tick[data-on='1']{background:rgba(255,255,255,.18)}") > 0, "[16] 已达刻度 92% → 18% 白（实机填充段几乎看不见刻度点，避免被当成星点）");
+  ok(internals.CSS.indexOf(".ces-tick[data-on='1']{background:rgba(255,255,255,.3)}") > 0, "[16] 已填充刻度 = 30% 白（官方录屏实测约 30%）");
   const tickNodes = off.react.findAll("tick");
   ok(tickNodes.length >= 4, `[16] 4 档就有 4 个刻度点（实测 ${tickNodes.length}）`);
 }
