@@ -1,8 +1,8 @@
 {
   "name": "dsh-codex-aurora",
-  "version": "4.0.0",
+  "version": "5.0.0",
   "private": true,
-  "description": "Codex 风格推理等级滑条，最高档显示紫罗兰极光、轨道星点和入档粒子",
+  "description": "Codex 风格推理滑条，拖动预览、松手确认，最高档显示 WebGL 极光与粒子",
   "license": "MIT",
   "keywords": [
     "dsh",

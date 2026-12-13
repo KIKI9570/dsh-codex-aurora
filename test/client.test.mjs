@@ -6,7 +6,7 @@
  * 滑条由 DOM 桥注入到
  * 官方模型菜单的「推理等级」那一行内部（那一行同时被加高）。所有断言里最要紧的几条：
  *   · 只动那一行（官方原有的 label/value/chevron 一个不动），关菜单后**逐个还原**
- *   · 拖动真的写回官方档位；不把宿主打爆（去重 + 在途合并 + 降频）
+ *   · 拖动真的写回官方档位；不把宿主打爆（预览 + 确认 + 在途合并）
  *   · 找不到锚点/不是自己的会话就**什么都不做**（fail-open，官方菜单绝不受影响）
  *   · 结构上不存在消息注入这条路
  */
@@ -259,12 +259,33 @@ section("4. 关闭菜单 → 官方那一行逐个还原");
   ok(react2.portalHosts.length === 0, "[4] portal 已清空");
 }
 
-section("5. 拖动真的写回官方档位");
+section("5. 拖动预览、确认与取消");
 {
-  const { menu, react, host } = await setup();
+  const { menu, react, host, internals } = await setup();
   track(react).fire("onPointerDown", { clientX: 60, pointerId: 1 }); // 60/300 = 20% → index 1 = low
   await wait(180);
-  eq(host.selects.length, 1, "[5] 拖动中停留 → 档位在降频窗口到期后落地");
+  eq(host.selects.length, 0, "[5] 拖动停留仍然只预览");
+  eq(react.find("track").getAttribute("aria-valuetext"), "Low", "[5] 读屏值随预览更新");
+  track(react).fire("onPointerCancel", { pointerId: 1 });
+  await settle();
+  eq(host.selects.length, 0, "[5] 指针取消不写入预览档位");
+  eq(react.find("track").getAttribute("aria-valuetext"), "High", "[5] 取消后恢复已确认档位");
+  track(react).fire("onPointerDown", { clientX: 260, pointerId: 1 });
+  await settle();
+  eq(react.find("root").getAttribute("data-energy"), "1", "[5] 跨过最高档中点即预览高亮");
+  track(react).fire("onLostPointerCapture", { pointerId: 1 });
+  await settle();
+  eq(host.selects.length, 0, "[5] 捕获丢失不写入预览档位");
+  eq(react.find("root").getAttribute("data-energy"), "0", "[5] 取消后紫层退场");
+  const lowTick = react.findAll("tick")[1];
+  track(react).fire("onPointerDown", { clientX: 60, pointerId: 2, target: lowTick });
+  await settle();
+  eq(react.find("knob").style.left, internals.knobOffsetOf(1 / 3), "[5] 点击刻度预览该档的准确位置");
+  track(react).fire("onPointerUp", { pointerId: 1 });
+  eq(host.selects.length, 0, "[5] 其他指针松开不会提交当前手势");
+  track(react).fire("onPointerUp", { pointerId: 2 });
+  await settle();
+  eq(host.selects.length, 1, "[5] 主指针松手提交一次");
   eq(JSON.stringify(host.selects[0]), JSON.stringify({
     provider: "deepseek",
     model: "deepseek-v41-flash",
@@ -273,7 +294,7 @@ section("5. 拖动真的写回官方档位");
 
   track(react).fire("onPointerUp", {});
   await settle();
-  eq(host.selects.length, 1, "[5] 已落地的档位在松手时不重复写（同档位去重）");
+  eq(host.selects.length, 1, "[5] 手势结束后再次松手不会重复写");
   eq(react.find("track").getAttribute("aria-valuetext"), "Low", "[5] 宿主回报后滑条读数跟着变 Low");
   // 官方那一行的文字由官方自己渲染；这里只证明**我们没去改写它**。
   const officialSpans = menu.effortRow.children.filter((child) => child.tagName === "SPAN");
@@ -313,7 +334,7 @@ section("6. 拖动不会误触官方那一行的点击（会跳进等级列表�
   ok(propagated, "[6] 方向键被滑条 stopPropagation（不会同时移动官方菜单焦点）");
 }
 
-section("7. 键盘可达 + 去重/限频/在途合并");
+section("7. 键盘可达 + 去重与在途合并");
 {
   const { react, host } = await setup();
   track(react).fire("onKeyDown", { key: "ArrowRight" });
@@ -338,8 +359,8 @@ section("7. 键盘可达 + 去重/限频/在途合并");
   for (let i = 0; i <= 60; i += 1) nodeB.fire("onPointerMove", { clientX: (i / 60) * 300 });
   nodeB.fire("onPointerUp", {});
   await settle();
-  ok(b.host.selects.length <= 3, `[7] 60 次拖动只写回 ${b.host.selects.length} 次（≤3）`);
-  ok(b.host.selects.length >= 1, "[7] 但确实写回了");
+  eq(b.host.selects.length, 1, "[7] 60 次移动之后只提交最终档位");
+  eq(b.host.selects[0].reasoningEffort, "max", "[7] 最终档位为 Max");
 
   // 7c 在途合并
   let release = () => {};
@@ -516,18 +537,23 @@ section("10. 最高档紫层、轨道星点和旋钮粒子");
   eq(react.findAll("particle").length, 14, "[10] 轨道常驻 14 颗星点");
   ok(/\.ces-star\{[^}]*width:3px;height:3px[^}]*background:#ffffffb8/.test(internals.CSS),
     "[10] 星点是基准直径 3px 的半透明白色圆点");
-  for (let i = 0; i < 14; i++) {
-    const rule = internals.CSS.split(".ces-star-" + i + "{")[1].split("}")[0];
-    const duration = parseFloat(rule.match(/animation-duration:([\d.]+)s/)[1]);
-    const animation = internals.CSS.split("@keyframes ces-wander-" + i + "{")[1].split("}}\n")[0] + "}";
-    const hops = [...animation.matchAll(/([\d.]+)%\{transform:translate\((-?\d+)px,(-?\d+)px\) scale\(([\d.]+)\)\}/g)];
-    ok(hops.length === 25 && hops.every((hop, k) => {
-      const travelTime = k === 0 ? 1.28 : (Number(hop[1]) - Number(hops[k - 1][1])) * duration / 100;
-      return travelTime >= 1.278 && travelTime <= 3.202
-        && Math.abs(Number(hop[2])) <= 4 && Math.abs(Number(hop[3])) <= 7
-        && Number(hop[4]) >= 0.5 && Number(hop[4]) <= 0.95;
-    }), "[10] 星点 " + i + " 的每步时长、偏移和缩放符合规格");
+  const positions = Array.from(internals.CSS.matchAll(/\.ces-star-\d+\{left:([\d.]+)cqw/g), (match) => Number(match[1]));
+  eq(positions.length, 14, "[10] 14 颗星点各有横向锚点");
+  ok(positions[0] < 12 && positions.at(-1) > 88, "[10] 星点分布覆盖轨道两端");
+  const gaps = positions.slice(1).map((position, index) => position - positions[index]);
+  ok(Math.min(...gaps) > 2.4 && Math.max(...gaps) < 12,
+    "[10] 星点保留最小间距，长间隔不会切断整条星带");
+  ok(gaps.some((gap) => gap < 4) && gaps.some((gap) => gap > 9),
+    "[10] 星点同时具有较密和较疏的区域");
+  for (const [random, x, y, duration] of [[0, -4, -7, 1280], [0.5, 0, 0, 2240], [1, 4, 7, 3200]]) {
+    const step = internals.starStep(() => random);
+    eq(step.x, x, "[10] 随机横向目标符合位移范围");
+    eq(step.y, y, "[10] 随机纵向目标符合位移范围");
+    eq(step.duration, duration, "[10] 随机目标时长在 1.28–3.2 秒");
   }
+  ok(internals.CSS.includes("width:5px;height:5px"), "[10] 爆发粒子的基准直径为 5px");
+  ok(internals.CSS.includes("ces-burst-out .62s"), "[10] 爆发时长为 0.62 秒");
+  ok(internals.CSS.includes("scale(1.28)"), "[10] 爆发粒子先放大再散开");
   ok(host.selects.length >= 1, "[10] 这一段的所有拖动都真的写回了宿主");
 }
 
@@ -572,22 +598,22 @@ section("10c. 旋钮 / 填充用弹簧吸附到档位（不瞬移），拖动中
 
   // 按下（还没移动）：目标立刻改到按下处，但仍在弹簧过渡里
   eq(react.find("track").getAttribute("data-dragging"), "0", "[10c] 初始不在拖动");
-  track(react).fire("onPointerDown", { clientX: 200, pointerId: 1 });
+  track(react).fire("onPointerDown", { clientX: 200, pointerId: 1, target: react.find("knob") });
   await settle();
   eq(react.find("track").getAttribute("data-dragging"), "0", "[10c] 按下瞬间不算跟手（仍是弹簧过渡）");
-  eq(react.find("knob").style.left, internals.knobOffsetOf(0.6838), "[10c] 按下：旋钮目标 = 按下处（200/300 → 68.4%）");
+  eq(react.find("knob").style.left, internals.knobOffsetOf(2 / 3), "[10c] 从旋钮边缘按下时不会跳动");
   // 移动：关掉过渡，旋钮跟手
   track(react).fire("onPointerMove", { clientX: 230 });
   await settle();
   eq(react.find("track").getAttribute("data-dragging"), "1", "[10c] 开始拖动：关掉过渡，旋钮跟手");
-  eq(react.find("knob").style.left, internals.knobOffsetOf(0.7941), "[10c] 拖动中：旋钮落在指针处（230/300 → 79.4%）");
-  eq(react.find("fill").style.width, internals.fillWidthOf(0.7941), "[10c] 拖动中：填充跟着指针走");
-  ok(internals.CSS.indexOf(".ces-track[data-dragging='1'] .ces-knob{transition:none}") > 0, "[10c] 拖动中的旋钮确实没有过渡");
+  eq(react.find("knob").style.left, internals.knobOffsetOf(2 / 3 + 30 / 272), "[10c] 拖动保留抓取偏移");
+  eq(react.find("fill").style.width, internals.fillWidthOf(2 / 3 + 30 / 272), "[10c] 拖动中：填充跟着指针走");
+  ok(internals.CSS.indexOf(".ces-track[data-dragging='1'] .ces-knob{transition:scale") > 0, "[10c] 拖动时旋钮的位置没有插值");
   // 松手：回到弹簧，吸附到最近档位（79.4% → high = 2/3）
   track(react).fire("onPointerUp", {});
   await settle();
   eq(react.find("track").getAttribute("data-dragging"), "0", "[10c] 松手：恢复弹簧过渡");
-  eq(react.find("knob").style.left, internals.knobOffsetOf(2 / 3), "[10c] 松手后吸附到最近档位（79.4% → high）");
+  eq(react.find("knob").style.left, internals.knobOffsetOf(2 / 3), "[10c] 松手后吸附到最近档位（约 78% → high）");
   eq(react.find("fill").style.width, internals.fillWidthOf(2 / 3), "[10c] 填充终点与旋钮一致");
   // 键盘切档：同样走弹簧
   track(react).fire("onKeyDown", { key: "ArrowRight" });
@@ -795,7 +821,7 @@ section("16. Off 档保持官方灰 + 刻度点更小更淡");
   // 刻度点：更小更淡
   const tickCss = internals.CSS.slice(internals.CSS.indexOf(".ces-tick{"), internals.CSS.indexOf("}", internals.CSS.indexOf(".ces-tick{")));
   ok(tickCss.indexOf("width:4px;height:4px") > 0, "[16] 刻度点直径为 4px");
-  ok(tickCss.indexOf("22%,transparent") > 0, "[16] 未达到的刻度色为 22%");
+  ok(tickCss.indexOf("label-secondary,#777981) 50%,transparent") > 0, "[16] 未达到的刻度用 50% 次要文字色");
   ok(internals.CSS.indexOf(".ces-tick[data-on='1']{background:rgba(255,255,255,.3)}") > 0, "[16] 已填充刻度 = 30% 白（官方录屏实测约 30%）");
   const tickNodes = off.react.findAll("tick");
   ok(tickNodes.length >= 4, `[16] 4 档就有 4 个刻度点（实测 ${tickNodes.length}）`);

@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Codex Aurora v4",
-    "description": "Codex-style reasoning slider with violet aurora, drifting stars, and an entry burst at the top tier"
+    "title": "Codex Aurora v5",
+    "description": "Codex-style reasoning slider with drag preview, release to commit, and WebGL aurora"
   }
 }
