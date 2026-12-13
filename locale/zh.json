@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Codex Aurora",
-    "description": "Codex 风格的推理等级滑条：普通档位纯蓝，只有最高档是紫罗兰渐变 + 缓慢游走的极光 + 星点"
+    "title": "Codex Aurora v4",
+    "description": "Codex 风格推理等级滑条，最高档显示紫罗兰极光、轨道星点和入档粒子"
   }
 }

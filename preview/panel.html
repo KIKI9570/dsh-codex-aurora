@@ -6,7 +6,7 @@
   几何（1x CSS px）
     轨道 24、旋钮 Ø28（上下各溢出 2px）；旋钮圆心行程 = 宽 − 28
     填充宽度 = 圆心 + 半径 − 2px，右端圆弧才与旋钮嵌套
-    刻度点 Ø3，每档一个；已填充 = 白色 30%（官方录屏实测约 30%），未填充 = 黑 20%（深色模式 白 28%）
+    刻度点 Ø4，每档一个，已填充为 30% 白，未填充为 22% 文字色
 
   颜色
     普通档填充 #0285FF（官方纯色）；最高档 = 官方静止渐变 #3C6FFC → #924FF7 55% → #6A5EF9
@@ -15,21 +15,21 @@
 
   动画
     旋钮与填充用弹簧吸附到档位（官方 stiffness 300 / damping 27）
-    拖到最高档：紫层 2s 从右向左擦入，星点延后滑入；离开：紫层与星点 0.3s 淡出（官方没有飞出动画）
-    星点各自在自己的小区域里缓慢游走，亮度恒定
+    拖到最高档：紫层 2s 从右向左擦入，星点延后滑入；离开时星点隐藏，紫层 0.3s 淡出
+    最高档显示 14 颗白色轨道星点，进入时旋钮周围播放 16 颗粒子的爆发
 -->
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Codex 推理强度选择器</title>
+<title>Codex Aurora v4 · 推理强度</title>
 <style>
   :root{
     --bg:#f5f5f7;
     --panel:#ffffff;
     --panel-line:rgba(0,0,0,.06);
     --track:#e8e7e8;
-    --tick:rgba(0,0,0,.20);
+    --tick:rgba(0,0,0,.22);
     --text:#1a1c1f;
     --sub:#8a8a8e;
     --icon:#b9b9bd;
@@ -46,7 +46,7 @@
     --panel:#282828;
     --panel-line:rgba(255,255,255,.07);
     --track:#3f3f3f;
-    --tick:rgba(255,255,255,.28);
+    --tick:rgba(255,255,255,.22);
     --text:#f2f2f2;
     --sub:#9a9a9e;
     --icon:#8b8b8b;
@@ -116,7 +116,7 @@
   /* 拖动中关掉过渡，旋钮才跟手 */
   .track[data-dragging="1"] .fill,
   .track[data-dragging="1"] .ultra,
-  .track[data-dragging="1"] .stars,
+  .track[data-dragging="1"] .ces-stars,
   .track[data-dragging="1"] .knob{transition:none}
 
   /* 填充永远是纯蓝；紫色只来自最高档层（擦入时左边露出来的才是蓝） */
@@ -155,45 +155,15 @@
   }
   .blob{position:absolute;pointer-events:none}
 
-  /* ---------- 星点 ---------- */
-  /* 外层是与填充同宽的窗口（跟着弹簧走），内层做进场动画；离开最高档时整层随紫层一起 .3s 淡出 */
-  .stars{
-    position:absolute;top:0;left:0;bottom:0;width:0;
-    border-radius:999px;overflow:hidden;pointer-events:none;display:none;
-    transition:opacity .3s ease,width .6s;transition-timing-function:ease,var(--spring);
-  }
-  .stars[data-phase]{display:block}
-  .stars-in{position:absolute;inset:0}
-  .stars-in[data-phase="entering"]{animation:stars-in .35s cubic-bezier(.42,0,.58,1) .15s both}
-  @keyframes stars-in{from{opacity:0;transform:translateX(28px)}to{opacity:1;transform:none}}
-  /* 每颗星在自己的小区域里缓慢游走，关键帧由 JS 按星生成 */
-  .star{
-    position:absolute;width:var(--s);height:var(--s);
-    animation-timing-function:ease-in-out;
-    animation-iteration-count:infinite;
-    will-change:transform;
-  }
-  .star i{
-    position:absolute;left:0;top:0;width:100%;height:100%;margin:calc(var(--s) / -2) 0 0 calc(var(--s) / -2);
-    border-radius:50%;
-    background:radial-gradient(circle at 50% 50%,
-      rgba(226,190,255,1) 0%,
-      rgba(220,182,255,1) 62%,
-      rgba(210,168,255,.42) 84%,
-      rgba(206,162,255,0) 100%);
-    animation-name:star-drift;
-    animation-timing-function:ease-in-out;
-    animation-iteration-count:infinite;
-    will-change:transform;
-  }
-  @keyframes star-drift{
-    0%,100%{transform:translate3d(calc(var(--bx) * -1),calc(var(--by) * -0.6),0)}
-    50%{transform:translate3d(var(--bx),var(--by),0)}
+  .ces-stars[hidden]{display:none}
+  .track[data-pressed="1"] .knob{scale:1.142857}
+  @media (prefers-reduced-motion: reduce){
+    .track[data-pressed="1"] .knob{scale:1}
   }
 
   /* ---------- 刻度点 ---------- */
   .tick{
-    position:absolute;top:50%;width:3px;height:3px;margin:-1.5px 0 0 -1.5px;
+    position:absolute;top:50%;width:4px;height:4px;margin:-2px 0 0 -2px;
     border-radius:50%;background:var(--tick);pointer-events:none;
     transition:background .18s ease;
   }
@@ -206,7 +176,7 @@
     background:#fff;
     box-shadow:0 1px 5px rgba(0,0,0,.30),0 0 0 .5px rgba(0,0,0,.07);
     pointer-events:none;
-    transition:left .6s;transition-timing-function:var(--spring);
+    transition:left .6s var(--spring),scale .15s ease-out;
   }
 
   /* ---------- 输入条 ---------- */
@@ -271,7 +241,7 @@
 
   /* 系统「减少动态效果」：吸附 / 擦入 / 进出 / 极光全部直接到位 */
   @media (prefers-reduced-motion: reduce){
-    .fill,.knob,.ultra,.ultra[data-reveal],.stars,.stars-in[data-phase],.blob{transition:none;animation:none}
+    .fill,.knob,.ultra,.ultra[data-reveal],.blob{transition:none;animation:none}
   }
 </style>
 </head>
@@ -297,9 +267,10 @@
          aria-valuemin="0" aria-valuemax="4" aria-valuenow="2" aria-label="推理强度">
       <div class="fill" id="fill"></div>
       <div class="ultra" id="ultra"><div class="aurora" id="aurora"></div></div>
-      <div class="stars" id="stars"><div class="stars-in" id="starsIn"></div></div>
+      <div class="ces-stars" id="stars" hidden><div class="ces-stars__in" id="starsIn"></div></div>
       <div class="ticks" id="ticks"></div>
       <div class="knob" id="knob"></div>
+      <span class="ces-burst" id="burst" aria-hidden="true"></span>
     </div>
   </div>
 
@@ -327,6 +298,15 @@
 </div>
 
 <script>
+  // 预览复用插件的粒子样式，无需启动 DSH。
+  window.__ModuleLoader__ = {
+    load({ factory }) {
+      window.auroraPreview = factory(() => ({ createElement: () => null })).__internals;
+    }
+  };
+</script>
+<script src="../lib/client.js"></script>
+<script>
 (() => {
   "use strict";
 
@@ -350,6 +330,7 @@
   const aurora  = document.getElementById("aurora");
   const stars   = document.getElementById("stars");
   const starsIn = document.getElementById("starsIn");
+  const burst = document.getElementById("burst");
   const knob    = document.getElementById("knob");
   const title   = document.getElementById("title");
   const pillTier= document.getElementById("pillTier");
@@ -410,46 +391,18 @@
     aurora.appendChild(el);
   });
 
-  /* ---------- 星点：各自在小区域里缓慢游走，亮度恒定 ---------- */
-  const STAR_COUNT = 10;
-  const h01 = (i, salt) => {
-    const v = ((i + 1) * salt * 2654435761) % 4294967296;
-    return ((v >>> 8) % 1000) / 1000;
-  };
-  let wanderCss = "";
-  for (let i = 0; i < STAR_COUNT; i++) {
-    const ampX = 5 + h01(i, 61) * 4;          // 横向 ±5~9px
-    const ampY = 2.5 + h01(i, 67) * 1.0;      // 纵向 ±2.5~3.5px（条子只有 24px 高）
-    const dur = 13 + h01(i, 71) * 8;          // 13~21s
-    const d = document.createElement("div");
-    d.className = "star";
-    // 横向用黄金比低差异序列铺开（比纯哈希均匀），纵向仍用哈希 → 散落感
-    const xBase = (i * 0.6180339887498949 + 0.11) % 1;
-    d.style.left = (6 + (xBase * 0.92 + h01(i, 97) * 0.08) * 86).toFixed(2) + "cqw";
-    d.style.top = (25 + h01(i, 53) * 50).toFixed(1) + "%";
-    d.style.setProperty("--s", "2.2px");
-    d.style.animationName = "wander-" + i;
-    d.style.animationDuration = dur.toFixed(2) + "s";
-    d.style.animationDelay = (-h01(i, 173) * dur).toFixed(2) + "s";
-    const dot = document.createElement("i");
-    dot.style.setProperty("--bx", (0.9 + h01(i, 211) * 1.4).toFixed(2) + "px");
-    dot.style.setProperty("--by", (0.5 + h01(i, 223) * 0.9).toFixed(2) + "px");
-    dot.style.animationDuration = (17 + h01(i, 227) * 12).toFixed(2) + "s";
-    dot.style.animationDelay = (-h01(i, 233) * 29).toFixed(2) + "s";
-    d.appendChild(dot);
-    starsIn.appendChild(d);
-    // 每颗星一条自己的闭合回路（四个途经点在 ±amp 的方框里确定性随机）
-    let frames = "0%{transform:translate3d(0,0,0)}";
-    for (let k = 0; k < 4; k++) {
-      const fx = (h01(i, 211 + k * 7) * 2 - 1) * ampX;
-      const fy = (h01(i, 307 + k * 11) * 2 - 1) * ampY;
-      frames += (k + 1) * 20 + "%{transform:translate3d(" + fx.toFixed(2) + "px," + fy.toFixed(2) + "px,0)}";
-    }
-    frames += "100%{transform:translate3d(0,0,0)}";
-    wanderCss += "@keyframes wander-" + i + "{" + frames + "}";
+  function makeParticles(count, className) {
+    return Array.from({ length: count }, (_, index) => {
+      const element = document.createElement("span");
+      element.className = className + " " + className + "-" + index;
+      return element;
+    });
   }
+
+  const { STAR_COUNT, BURST_COUNT } = window.auroraPreview;
+  starsIn.append(...makeParticles(STAR_COUNT, "ces-star"));
   const extraCss = document.createElement("style");
-  extraCss.textContent = blobCss + wanderCss;
+  extraCss.textContent = blobCss;
   document.head.appendChild(extraCss);
 
   /* ---------- 状态 ---------- */
@@ -468,6 +421,7 @@
     /* 填充宽度 = 旋钮圆心 + 半径 − 2px：右端的圆弧才与旋钮同心嵌套，不留缺口 */
     const w = `calc(${KNOB - 2}px + ${p} * (100% - ${KNOB}px))`;
     fill.style.width = w;
+    burst.style.left = knob.style.left;
     ultra.style.width = w;
     stars.style.width = w;
     tickEls.forEach(({ el, i }) => {
@@ -476,14 +430,11 @@
   }
 
   function setPhase(next) {
+    if (phase === next) return;
     phase = next;
-    if (next === "off") {
-      stars.removeAttribute("data-phase");
-      starsIn.removeAttribute("data-phase");
-      return;
-    }
-    stars.dataset.phase = next;
-    starsIn.dataset.phase = next;
+    stars.hidden = next === "off";
+    if (stars.hidden) delete starsIn.dataset.phase;
+    else starsIn.dataset.phase = next;
   }
 
   /* ---------- 档位切换 ---------- */
@@ -500,7 +451,12 @@
     track.setAttribute("aria-valuenow", String(i));
     track.setAttribute("aria-valuetext", t.name);
     ultra.dataset.on = t.max ? "1" : "0";
-    if (t.max && was !== i && !opts.initial) reveal += 1;
+    if (t.max && was !== i && !opts.initial) {
+      reveal += 1;
+      if (!reduced) burst.replaceChildren(...makeParticles(BURST_COUNT, "ces-burst-spark"));
+    } else if (!t.max) {
+      burst.replaceChildren();
+    }
     if (reveal > 0) ultra.dataset.reveal = reveal % 2 ? "a" : "b";
     else delete ultra.dataset.reveal;
     setPhase(t.max ? (reveal > 0 ? "entering" : "on") : "off");
@@ -523,6 +479,7 @@
   track.addEventListener("pointerdown", ev => {
     if (ev.button !== 0) return;
     dragging = true;
+    track.dataset.pressed = "1";
     rect = track.getBoundingClientRect();
     track.setPointerCapture(ev.pointerId);
     const p = pctFromEvent(ev);
@@ -546,6 +503,7 @@
     if (!dragging) return;
     dragging = false; following = false; rect = null;
     delete track.dataset.dragging;
+    delete track.dataset.pressed;
     setIndex(index);           // 松手吸附到档位
   }
   track.addEventListener("pointerup", endDrag);
@@ -569,7 +527,14 @@
     open = !open;
     stage.dataset.open = open ? "1" : "0";
     pill.setAttribute("aria-expanded", String(open));
-    if (open) { rect = null; render(posOf(index)); }
+    if (open) {
+      rect = null;
+      setIndex(index, { initial: true });
+    } else {
+      reveal = 0;
+      burst.replaceChildren();
+      setPhase("off");
+    }
   });
 
   /* ---------- 主题 & 档位按钮 ---------- */

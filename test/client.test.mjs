@@ -422,7 +422,7 @@ section("9. 快照身份稳定（否则 uSES 会把渲染打成死循环）");
   ok(react.find("track") !== null, "[9] 滑条仍然在渲染路径上");
 }
 
-section("10. 只有最高档是紫色；星点各自游走、亮度恒定");
+section("10. 最高档紫层、轨道星点和旋钮粒子");
 {
   const { react, internals, host } = await setup();
   const T = 1 / 3;
@@ -470,16 +470,11 @@ section("10. 只有最高档是紫色；星点各自游走、亮度恒定");
   near(y1l, -y1d * 1.5, "[10c] 偶数号纵向从 sin 起（延迟 = -1.5 个单程）", 0.011);
   ok(/ces-blob-x-0\{from\{transform:translateX\(-18\.00cqw\)\}/.test(internals.AURORA_CSS), "[10c] 横向摆幅 = 官方摆幅（0.18 → ±18cqw）");
 
-  // ── 星点：**没有亮灭**，只做位移
-  ok(internals.CSS.indexOf("@keyframes ces-star-drift") > 0, "[10] 内层二次位移的关键帧在");
-  const driftKey = internals.CSS.slice(internals.CSS.indexOf("@keyframes ces-star-drift"), internals.CSS.indexOf("}", internals.CSS.indexOf("@keyframes ces-star-drift")) + 400);
-  ok(driftKey.indexOf("opacity") < 0, "[10] 位移关键帧不碰 opacity（亮度恒定）");
-  ok(internals.WANDER_CSS.indexOf("opacity") < 0, "[10] 游走关键帧也不碰 opacity");
-
   // ── 打开菜单时就停在最高档：紫层直接显示（不擦入）、星点直接在场
   const opened = await setup({ host: { effort: "max" }, menu: { effortLabel: "Max" } });
   eq(opened.react.find("energy").getAttribute("data-reveal"), null, "[10] 打开即最高档：不播放擦入");
   eq(opened.react.find("stars-in").getAttribute("data-phase"), "on", "[10] 打开即最高档：星点直接在场");
+  eq(opened.react.find("burst"), null, "[10] 打开即最高档不触发爆发");
   eq(opened.react.findAll("blob").length, 12, "[10] 极光的 12 个光斑都在");
   eq(internals.AURORA_BASE, 135, "[10] 极光底色灰度 = 录屏校准值 135");
   eq(internals.AURORA_ALPHA, 0.9, "[10] 光斑叠色强度 = 录屏校准值 0.9");
@@ -498,6 +493,8 @@ section("10. 只有最高档是紫色；星点各自游走、亮度恒定");
   eq(react.find("stars-in").getAttribute("data-phase"), "entering", "[10] 用户拖到最高档：星点进场");
   eq(react.find("energy").style.width, react.find("fill").style.width, "[10] 紫层宽度 = 填充宽度");
   ok(react.find("aurora") !== null, "[10] 渲染出了极光层");
+  eq(react.findAll("spark").length, 16, "[10] 进入最高档时旋钮有 16 颗独立粒子");
+  eq(react.find("burst").style.left, react.find("knob").style.left, "[10] 爆发以旋钮为中心");
   eq(react.find("stars").style.width, react.find("fill").style.width, "[10] 星点层与填充层同宽");
 
   // ── 离开最高档：紫层淡出，星点立即消失（官方录屏：没有飞出动画）
@@ -507,7 +504,7 @@ section("10. 只有最高档是紫色；星点各自游走、亮度恒定");
   eq(react.find("root").getAttribute("data-energy"), "0", "[10] 离开最高档：紫层关闭");
   eq(react.find("stars"), null, "[10] 离开最高档：星点层立刻卸载（官方没有离场动画）");
   ok(internals.CSS.indexOf("ces-stars-out") < 0, "[10] 样式表里没有星点离场动画");
-  ok(/\.ces-stars\{[^}]*transition:opacity \.3s ease/.test(internals.CSS), "[10] 星点层窗口与紫层同步 .3s 淡出");
+  eq(react.find("burst"), null, "[10] 离开最高档后清除爆发粒子");
 
   // 再次拖到最高档：换用另一条关键帧，擦入重播
   track(react).fire("onPointerDown", { clientX: 300, pointerId: 1 });
@@ -515,101 +512,39 @@ section("10. 只有最高档是紫色；星点各自游走、亮度恒定");
   await settle();
   eq(react.find("energy").getAttribute("data-reveal"), "b", "[10] 再次到达最高档：擦入重播（a/b 轮流）");
 
-  // 回到 high 档继续测星点
-  track(react).fire("onPointerDown", { clientX: 300 - internals.KNOB_RADIUS, pointerId: 1 });
-  track(react).fire("onPointerUp", {});
-  await settle();
-
-  // ── 每颗星：各自一条游走路径（不是整条横穿），亮度恒定
-  const stars = react.findAll("star");
-  eq(stars.length, internals.STAR_COUNT, `[10] 星点 ${internals.STAR_COUNT} 颗`);
-  const names = stars.map((n) => n.style.animationName);
-  eq(new Set(names).size, names.length, "[10] 每颗星挂的是**各自**的 @keyframes（路径互不相同）");
-  ok(names.every((v) => /^ces-wander-\d+$/.test(String(v))), "[10] 动画名是生成的 ces-wander-N");
-  ok(internals.WANDER_CSS.split("@keyframes").length - 1 === internals.STAR_COUNT, "[10] 关键帧条数与星点数一致");
-  // 每颗的途经点都不同 → 不是"同一条路径按幅度缩放"
-  const firstStop = (i) => (internals.WANDER_CSS.match(new RegExp(`ces-wander-${i}\\{[^}]*\\}20%\\{transform:translate3d\\(([^)]*)\\)`)) || [])[1];
-  const stops = internals.STAR_COUNT ? [...Array(internals.STAR_COUNT).keys()].map(firstStop) : [];
-  ok(stops.every((v) => typeof v === "string" && v.length > 0), "[10] 每颗都有 20% 途经点");
-  eq(new Set(stops).size, stops.length, "[10] 各星途经点互不相同（路径真的不一样）");
-
-  const wdurs = stars.map((n) => parseFloat(n.style.animationDuration));
-  ok(wdurs.every((d) => d > 12 && d < 22), `[10] 游走周期 13~21s（${wdurs.map((d) => d.toFixed(1)).join(" / ")}）`);
-  ok(stars.every((n) => parseFloat(n.style.animationDelay) < 0), "[10] 相位用负延迟错开");
-  ok(stars.every((n) => String(n.style.animationDuration).endsWith("s")), "[10] 时长内联（真宿主里变量传计时会失效）");
-  ok(/animation-timing-function:ease-in-out/.test(internals.CSS), "[10] 游走是缓入缓出");
-
-  // 每颗星只在自己那一小块里动：幅度上限 9px 横 / 3.5px 纵
-  ok(internals.PARTICLES.every((q) => q.ampX >= 5 && q.ampX <= 9), "[10] 横向游走幅度 5~9px");
-  ok(internals.PARTICLES.every((q) => q.ampY >= 2.5 && q.ampY <= 3.5), "[10] 纵向游走幅度 2.5~3.5px");
-  // 纵向范围 + 幅度 + 半径 必须留在条子内（轨道 24px）
-  const trackH = internals.TRACK_HEIGHT;
-  ok(internals.PARTICLES.every((q) => {
-    const cy = (q.y / 100) * trackH;
-    return cy - q.ampY - q.size / 2 >= 0 && cy + q.ampY + q.size / 2 <= trackH;
-  }), "[10] 纵向游走 + 星点半径始终留在 24px 条子内（不会被裁）");
-
-  // ── 星点本体：亮度恒定（零不透明度动画），尺寸内联
-  const dots = react.findAll("particle");
-  eq(dots.length, internals.STAR_COUNT, "[10] 每颗星只有一个圆点（不再有复制品）");
-  ok(dots.every((n) => n.style.opacity === undefined), "[10] 圆点没有透明度动画（亮度恒定）");
-  ok(dots.every((n) => String(n.style["--ces-s"]).endsWith("px")), "[10] 尺寸内联");
-  const sizes = dots.map((n) => parseFloat(n.style["--ces-s"]));
-  ok(sizes.every((v) => Math.abs(v - 2.2) < 0.01), `[10] 星点统一 2.2px（实机可见范围 4px / 条高 36 → 24px 轨道上约 2.6px）`);
-  ok(dots.every((n) => String(n.style["--bx"]).endsWith("px") && String(n.style["--by"]).endsWith("px")), "[10] 内层二次位移幅度内联");
-  const xs = stars.map((n) => parseFloat(n.style.left));
-  ok(xs.every((v) => v >= 5 && v <= 93), "[10] 横向位置落在 6%~92%");
-  const ys = stars.map((n) => parseFloat(n.style.top));
-  ok(ys.every((v) => v >= internals.STAR_Y_MIN && v <= internals.STAR_Y_MAX), "[10] 纵向位置落在 25%~75%");
-  ok(internals.PARTICLES.length <= 16, `[10] 星点只有 ${internals.PARTICLES.length} 颗（≤16，不糊满整条轨道）`);
-  ok(CODE.indexOf("Math.random") < 0, "[10] 代码里没有 Math.random（星点可复现）");
+  eq(react.findAll("spark").length, 16, "[10] 再次到达最高档重播爆发");
+  eq(react.findAll("particle").length, 14, "[10] 轨道常驻 14 颗星点");
+  ok(/\.ces-star\{[^}]*width:3px;height:3px[^}]*background:#ffffffb8/.test(internals.CSS),
+    "[10] 星点是基准直径 3px 的半透明白色圆点");
+  for (let i = 0; i < 14; i++) {
+    const rule = internals.CSS.split(".ces-star-" + i + "{")[1].split("}")[0];
+    const duration = parseFloat(rule.match(/animation-duration:([\d.]+)s/)[1]);
+    const animation = internals.CSS.split("@keyframes ces-wander-" + i + "{")[1].split("}}\n")[0] + "}";
+    const hops = [...animation.matchAll(/([\d.]+)%\{transform:translate\((-?\d+)px,(-?\d+)px\) scale\(([\d.]+)\)\}/g)];
+    ok(hops.length === 25 && hops.every((hop, k) => {
+      const travelTime = k === 0 ? 1.28 : (Number(hop[1]) - Number(hops[k - 1][1])) * duration / 100;
+      return travelTime >= 1.278 && travelTime <= 3.202
+        && Math.abs(Number(hop[2])) <= 4 && Math.abs(Number(hop[3])) <= 7
+        && Number(hop[4]) >= 0.5 && Number(hop[4]) <= 0.95;
+    }), "[10] 星点 " + i + " 的每步时长、偏移和缩放符合规格");
+  }
   ok(host.selects.length >= 1, "[10] 这一段的所有拖动都真的写回了宿主");
 }
 
-section("10b. 系统「减少动态效果」下是放缓，不是冻住");
+section("10b. 减少动态效果时显示最高档的静态填充");
 {
-  /** 星点只在最高档出现，所以两套场景都要先拖到最高档。 */
-  async function setupAtMax(options) {
-    const scene = await setup(options);
-    track(scene.react).fire("onPointerDown", { clientX: 300 - scene.internals.KNOB_RADIUS, pointerId: 1 });
-    track(scene.react).fire("onPointerUp", {});
-    await settle();
-    return scene;
-  }
-
-  const normal = await setupAtMax();
-  const star = normal.react.findAll("star")[0];
-  const dot = normal.react.findAll("particle")[0];
-  // 时长/相位**必须内联**：实测写成 CSS 变量时真宿主里负相位不生效
-  ok(typeof star.style.animationDuration === "string" && star.style.animationDuration.endsWith("s"), "[10b] 游走时长是内联的（不走 CSS 变量）");
-  ok(typeof star.style.animationDelay === "string" && star.style.animationDelay.startsWith("-"), "[10b] 负相位也是内联的");
-  ok(typeof dot.style.animationDuration === "string" && dot.style.animationDuration.endsWith("s"), "[10b] 内层二次位移的时长也内联");
-  ok(normal.internals.CSS.indexOf("animation-duration:var(") < 0 && normal.internals.CSS.indexOf("animation-delay:var(") < 0, "[10b] 样式表里不再用变量传动画计时（那正是相位失效的原因）");
-  eq(normal.react.find("root").getAttribute("data-motion"), "full", "[10b] 正常模式标记 full");
-  ok(String(normal.react.find("track").getAttribute("title")).indexOf("减少动态效果") < 0, "[10b] 正常模式 title 不提系统设置");
-
-  const reduced = await setupAtMax({ reducedMotion: true });
-  eq(reduced.react.find("root").getAttribute("data-motion"), "reduced", "[10b] 减少动态效果时标记 reduced");
-  ok(String(reduced.react.find("track").getAttribute("title")).indexOf("减少动态效果") >= 0, "[10b] 并用 title 说明原因（用户不用猜）");
-  eq(reduced.react.findAll("star").length, normal.react.findAll("star").length, "[10b] 减少动态效果时星点照常存在（只是放缓）");
-  // 放缓改在 JS 里算：同一颗星的游走周期应当正好是正常模式的 2.6 倍
-  const normalDur = parseFloat(star.style.animationDuration);
-  const reducedDur = parseFloat(reduced.react.findAll("star")[0].style.animationDuration);
-  near(reducedDur / normalDur, reduced.internals.REDUCED_MOTION_SLOWDOWN, "[10b] 减少动态效果 → 游走周期 ×2.6（放缓，而不是冻住）", 0.01);
-  // 相位要跟着时长一起缩放，否则各星的相对相位会跳
-  const reducedDelay = parseFloat(reduced.react.findAll("star")[0].style.animationDelay);
-  const normalDelay = parseFloat(star.style.animationDelay);
-  near(reducedDelay / normalDelay, reduced.internals.REDUCED_MOTION_SLOWDOWN, "[10b] 相位也一起缩放（相对相位不跳）", 0.01);
-
-  const css = reduced.internals.CSS;
-  ok(css.indexOf("@media (prefers-reduced-motion: reduce)") > 0, "[10b] 有 reduced-motion 媒体查询");
-  ok(!/\.ces-star__dot\{animation:none\}/.test(css), "[10b] 不再把动画整个关掉");
-  // 「减少动态效果」下：吸附 / 擦入 / 进出 / 极光全部直接到位（与官方一致）
-  const media = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
-  ok(/\.ces-knob\b[^}]*transition:none/.test(media) && /\.ces-knob\b[^}]*animation:none/.test(media), "[10b] 减少动态效果：旋钮不做弹簧吸附");
-  ok(/\.ces-blob\b[^}]*animation:none/.test(media), "[10b] 减少动态效果：极光停住");
-  ok(/\.ces-energy\[data-reveal\][^}]*animation:none/.test(media), "[10b] 减少动态效果：紫层不擦入");
-  ok(/\.ces-stars__in\[data-phase\][^}]*animation:none/.test(media), "[10b] 减少动态效果：星点不做进场动画");
+  const { react, internals } = await setup({ reducedMotion: true });
+  track(react).fire("onPointerDown", { clientX: 300 - internals.KNOB_RADIUS, pointerId: 1 });
+  track(react).fire("onPointerUp", {});
+  await settle();
+  eq(react.find("root").getAttribute("data-motion"), "reduced", "[10b] 减少动态效果时标记 reduced");
+  eq(react.find("root").getAttribute("data-energy"), "1", "[10b] 最高档静态紫色仍然可见");
+  eq(react.find("stars"), null, "[10b] 关闭轨道星点");
+  eq(react.find("burst"), null, "[10b] 关闭爆发");
+  const media = internals.CSS.split("@media (prefers-reduced-motion: reduce)")[1];
+  ok(/\.ces-knob\b[^}]*transition:none/.test(media), "[10b] 取消弹簧吸附");
+  ok(/\.ces-blob\b[^}]*animation:none/.test(media), "[10b] 极光静止");
+  ok(/\.ces-energy\[data-reveal\][^}]*animation:none/.test(media), "[10b] 紫层直接显示");
 }
 
 section("10c. 旋钮 / 填充用弹簧吸附到档位（不瞬移），拖动中才跟手");
@@ -859,8 +794,8 @@ section("16. Off 档保持官方灰 + 刻度点更小更淡");
 
   // 刻度点：更小更淡
   const tickCss = internals.CSS.slice(internals.CSS.indexOf(".ces-tick{"), internals.CSS.indexOf("}", internals.CSS.indexOf(".ces-tick{")));
-  ok(tickCss.indexOf("width:3px;height:3px") > 0, "[16] 刻度点 5px → 3px（更小）");
-  ok(tickCss.indexOf("26%,transparent") > 0, "[16] 未达到的刻度 38% → 26%（更淡）");
+  ok(tickCss.indexOf("width:4px;height:4px") > 0, "[16] 刻度点直径为 4px");
+  ok(tickCss.indexOf("22%,transparent") > 0, "[16] 未达到的刻度色为 22%");
   ok(internals.CSS.indexOf(".ces-tick[data-on='1']{background:rgba(255,255,255,.3)}") > 0, "[16] 已填充刻度 = 30% 白（官方录屏实测约 30%）");
   const tickNodes = off.react.findAll("tick");
   ok(tickNodes.length >= 4, `[16] 4 档就有 4 个刻度点（实测 ${tickNodes.length}）`);

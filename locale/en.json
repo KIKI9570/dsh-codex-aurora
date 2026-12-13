@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Codex Aurora",
-    "description": "Codex-style reasoning-effort slider: every tier below the top stays plain blue; only the highest tier gets a violet gradient with slowly drifting aurora and stars"
+    "title": "Codex Aurora v4",
+    "description": "Codex-style reasoning slider with violet aurora, drifting stars, and an entry burst at the top tier"
   }
 }
