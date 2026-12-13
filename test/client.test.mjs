@@ -144,6 +144,19 @@ section("2. 只动那一行：加高、折行、不碰官方原有内容");
   ok(react.find("anchor").getAttribute("hidden") !== null, "[2] 锚点自身不可见（输入框工具行不出现任何东西）");
 }
 
+section("DSH 0.3.0-rc.1 模型菜单扩展项");
+{
+  const { document, menu, react, internals } = await setup({ menu: { teamOption: true } });
+  eq(react.find("host")?.parentNode, menu.effortRow, "有团队协作项时，滑条仍挂在推理等级");
+  eq(cssValue(menu.teamRow, "height"), "", "团队协作项保持原始高度");
+  menu.effortLabelEl.textContent = "Aufwand";
+  eq(internals.findEffortRow(document, menu.composer), menu.effortRow, "其他语言仍能找到内置推理等级");
+}
+{
+  const { react } = await setup({ menu: { teamOption: true, reasoning: false } });
+  eq(react.find("host"), null, "模型没有推理等级时，团队协作项下不挂滑条");
+}
+
 section("2b. 顶头适配：旋钮与滑条同高，且两端都不越界");
 {
   const { react, internals, host } = await setup();

@@ -194,7 +194,7 @@ export function createDocument() {
  * + 根面板两行(模型 / 推理等级)，形状逐字对齐 app.asar 里 ModelSelect 的产物。
  *
  * @param document createDocument() 的结果
- * @param options  { effortLabel?: string, modelLabel?: string, open?: boolean, reasoning?: boolean }
+ * @param options  { effortLabel?: string, modelLabel?: string, open?: boolean, reasoning?: boolean, teamOption?: boolean }
  * @returns { composer, seat, menu, modelRow, effortRow, close() }
  */
 export function createOfficialMenu(document, options = {}) {
@@ -244,6 +244,8 @@ export function createOfficialMenu(document, options = {}) {
 
   const model = makeRow("模型", options.modelLabel ?? "DeepSeek-V41-Flash");
   const effort = options.reasoning === false ? null : makeRow("推理等级", options.effortLabel ?? "High");
+  const team = options.teamOption ? makeRow("智能体团队协作", "关闭") : null;
+  if (team) team.row.setAttribute("data-model-menu-pane", "team");
   const modelRow = model.row;
   const effortRow = effort === null ? null : effort.row;
 
@@ -255,6 +257,7 @@ export function createOfficialMenu(document, options = {}) {
     menu,
     modelRow,
     effortRow,
+    teamRow: team?.row ?? null,
     modelLabelEl: model.labelSpan,
     modelValueEl: model.valueSpan,
     effortLabelEl: effort === null ? null : effort.labelSpan,
