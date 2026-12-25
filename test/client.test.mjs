@@ -92,6 +92,93 @@ function cssValue(node, prop) {
   return node.style[prop] ?? "";
 }
 
+section("19. 2s 最高档擦入改走纯 GPU transform（不再逐帧重绘 mask-image 渐变）");
+{
+  const { internals, react, bundle } = await setup();
+  // 样式层面：极光层本身不再挂 mask-image，也不再有 --ces-reveal 自定义属性动画
+  ok(internals.CSS.indexOf("--ces-reveal") < 0, "[19] 样式表彻底移除逐帧重绘的 --ces-reveal mask 动画");
+  ok(!/\.ces-energy\{[^}]*mask-image/.test(internals.CSS), "[19] .ces-energy 本体不挂 mask-image（只有内部静态羽化贴图 .ces-wipe 挂）");
+  ok(/\.ces-wipe\{[^}]*mask-image:linear-gradient\(90deg,transparent 0px,#000 120px,#000 100%\)/.test(internals.CSS), "[19] .ces-wipe 用固定 px 静态羽化遮罩（只栅格化一次）");
+
+  // 纯函数级：关键帧参数与反向补偿精确对称（内容相对轨道零位移），清理函数 cancel 两段动画
+  function fakeTarget() {
+    const calls = [];
+    const handles = [];
+    return {
+      calls,
+      handles,
+      animate: (keyframes, timing) => {
+        calls.push({ keyframes, timing });
+        const h = { cancelled: 0, cancel() { this.cancelled += 1; } };
+        handles.push(h);
+        return h;
+      },
+    };
+  }
+  const wipe = fakeTarget();
+  const content = fakeTarget();
+  const stop = internals.playAuroraWipe(wipe, content, { clientWidth: 280 });
+  eq(wipe.calls.length, 1, "[19] 擦入触发 1 次外层位移");
+  eq(content.calls.length, 1, "[19] 擦入触发 1 次内层反向补偿位移");
+  eq(wipe.calls[0].keyframes[0].transform, "translateX(400px)", "[19] 起点 = 轨道宽 280 + 羽化 120 = 400px（初始完全不可见）");
+  eq(wipe.calls[0].keyframes[1].transform, "translateX(0px)", "[19] 终点 = 0px（满铺）");
+  eq(content.calls[0].keyframes[0].transform, "translateX(-400px)", "[19] 内层起点等量反向 -400px，保证画布与底色渐变静止在原位");
+  eq(wipe.calls[0].timing.duration, 2000, "[19] 擦入时长仍为官方 2s");
+  eq(wipe.calls[0].timing.easing, "ease", "[19] 擦入曲线仍为官方 ease");
+  stop();
+  eq(wipe.handles[0].cancelled, 1, "[19] 清理时取消外层位移（自动回到静止满铺态）");
+  eq(content.handles[0].cancelled, 1, "[19] 清理时取消内层反向位移");
+  // 羽化遮罩只在擦入期间挂载：减少 Electron 合成器常驻离屏层
+  const energyHost = { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } };
+  const wipeWithParent = Object.assign(fakeTarget(), { parentElement: energyHost });
+  const stop2 = internals.playAuroraWipe(wipeWithParent, fakeTarget(), { clientWidth: 280 });
+  eq(energyHost.attrs["data-wiping"], "1", "[19] 擦入期间挂载 data-wiping（仅在此时启用羽化遮罩）");
+  stop2();
+  eq(energyHost.attrs["data-wiping"], undefined, "[19] 擦入结束后撤掉 data-wiping（回到无 mask 的静止满铺态）");
+  eq(internals.playAuroraWipe({ clientWidth: 0 }, { clientWidth: 0 }, { clientWidth: 0 }), undefined, "[19] 测不到轨道宽度时安全跳过不抛错");
+  eq(internals.playAuroraWipe({}, {}, { clientWidth: 280 }), undefined, "[19] 不支持 WAAPI 的环境安全回退为静止显示");
+
+  // 组件级：到达最高档自动起擦入，离开最高档立即取消回静止态
+  const s = await setup();
+  track(s.react, 0, 280);
+  s.react.find("track").clientWidth = 280;
+  const wipeNode = s.react.find("wipe");
+  // 假 React 重渲染会重建 FakeNode，把临时 spy 挂在 FakeNode.prototype 上才能跨重渲染命中 ref
+  const proto = Object.getPrototypeOf(wipeNode);
+  const originalProtoAnimate = proto.animate;
+  const originalClientWidthDesc = Object.getOwnPropertyDescriptor(proto, "clientWidth");
+  Object.defineProperty(proto, "clientWidth", { configurable: true, get() { return 280; } });
+  const callsByPart = { wipe: [], "wipe-content": [] };
+  proto.animate = function (keyframes, timing) {
+    const handle = { cancelled: 0, cancel() { this.cancelled += 1; } };
+    if (callsByPart[this.getAttribute("data-ces-part")]) {
+      callsByPart[this.getAttribute("data-ces-part")].push({ keyframes, timing, handle });
+    }
+    return handle;
+  };
+  try {
+    track(s.react, 0, 280);
+    track(s.react).fire("onPointerDown", { clientX: 300 - s.internals.KNOB_RADIUS, pointerId: 1 });
+    track(s.react).fire("onPointerUp", {});
+    await settle();
+    eq(s.react.find("root").getAttribute("data-energy"), "1", "[19] 已到达最高档（前置）");
+    const wCalls = callsByPart.wipe;
+    eq(wCalls.length, 1, "[19] 组件到达最高档自动播放一次 2s GPU 擦入");
+    eq(wCalls[0].keyframes[0].transform, "translateX(400px)", "[19] 组件按实际轨道宽度 280px 计算起点位移");
+    eq(callsByPart["wipe-content"].length, 1, "[19] 内容层同步起反向补偿位移（画布与渐变保持静止）");
+    track(s.react).fire("onPointerDown", { clientX: 60, pointerId: 1 });
+    track(s.react).fire("onPointerUp", {});
+    await settle();
+    eq(s.react.find("root").getAttribute("data-energy"), "0", "[19] 已离开最高档（前置）");
+    eq(wCalls[0].handle.cancelled, 1, "[19] 离开最高档时擦入动画被取消（不留残影）");
+  } finally {
+    if (originalProtoAnimate === undefined) delete proto.animate;
+    else proto.animate = originalProtoAnimate;
+    if (originalClientWidthDesc) Object.defineProperty(proto, "clientWidth", originalClientWidthDesc);
+    else delete proto.clientWidth;
+  }
+}
+
 /* ══════════════════════════════════════════════════════════════════════ */
 
 section("1. 接线与产物");
@@ -107,6 +194,10 @@ section("1. 接线与产物");
   eq(styles.length, 1, "[1] 样式挂载一次");
   internals.installStyles();
   eq(document.querySelectorAll('style[data-plugin-css="dsh-codex-aurora"]').length, 1, "[1] 重复安装样式是幂等的");
+  styles[0].textContent = ".stale{height:auto}";
+  internals.installStyles();
+  eq(document.querySelectorAll('style[data-plugin-css="dsh-codex-aurora"]').length, 1, "[1] 样式标签存在时不重复新建节点");
+  eq(styles[0].textContent, internals.CSS, "[1] HMR 残留旧样式时 installStyles 就地刷新为最新 CSS");
   eq(host.subscriptions.length, 0, "[1] apply 期间没有订阅任何宿主事件");
   ok(internals.CSS.indexOf(".ces-track") > 0, "[1] 样式里有轨道规则");
 }
@@ -167,6 +258,10 @@ section("2b. 顶头适配：旋钮与滑条同高，且两端都不越界");
   ok(internals.CSS.indexOf(".ces-knob{position:absolute") > 0, "[2b] 有旋钮规则");
   const knobCss = internals.CSS.slice(internals.CSS.indexOf(".ces-knob{position:absolute"), internals.CSS.indexOf("}", internals.CSS.indexOf(".ces-knob{position:absolute")));
   ok(knobCss.indexOf("border-radius:50%") > 0, "[2b] 旋钮是正圆（border-radius:50%）");
+  ok(knobCss.indexOf("corner-shape:round") > 0, "[2b] 旋钮显式关掉 DSH 全局 superellipse(1.5)（否则圆变方）");
+  const roundRules = internals.CSS.split("\n").filter((line) => /^\.ces-/.test(line) && /border-radius:(?:999px|50%)/.test(line));
+  eq(roundRules.length, 9, "[2b] 全圆/胶囊规则共 9 条（轨道、填充、白点、旋钮、极光、星点、星带、爆发、单档条）");
+  ok(roundRules.every((line) => line.includes("corner-shape:round")), "[2b] 所有全圆/胶囊规则都显式 corner-shape:round（白点与条状两端保持正圆）");
   ok(knobCss.indexOf(`width:${internals.KNOB_SIZE}px;height:${internals.KNOB_SIZE}px`) > 0, "[2b] 旋钮盒子是等宽高的正方形（配合 50% 圆角才是圆）");
   ok(knobCss.indexOf(`margin:${-internals.KNOB_RADIUS}px 0 0 ${-internals.KNOB_RADIUS}px`) > 0, "[2b] 用 margin 把圆心对准计算出的 left");
   const trackCss = internals.CSS.slice(internals.CSS.indexOf(".ces-track{"), internals.CSS.indexOf("}", internals.CSS.indexOf(".ces-track{")));
@@ -583,7 +678,7 @@ section("10b. 减少动态效果时显示最高档的静态填充");
   const media = internals.CSS.split("@media (prefers-reduced-motion: reduce)")[1];
   ok(/\.ces-knob\b[^}]*transition:none/.test(media), "[10b] 取消弹簧吸附");
   ok(/\.ces-blob\b[^}]*animation:none/.test(media), "[10b] 极光静止");
-  ok(/\.ces-energy\[data-reveal\][^}]*animation:none/.test(media), "[10b] 紫层直接显示");
+  ok(/\.ces-wipe\b[^}]*animation:none/.test(media), "[10b] 紫层与擦入位移直接静止显示");
 }
 
 section("10c. 旋钮 / 填充用弹簧吸附到档位（不瞬移），拖动中才跟手");
@@ -838,6 +933,220 @@ section("16. Off 档保持官方灰 + 刻度点更小更淡");
   ok(internals.CSS.indexOf(".ces-tick[data-on='1']{background:rgba(255,255,255,.3)}") > 0, "[16] 已填充刻度 = 30% 白（官方录屏实测约 30%）");
   const tickNodes = off.react.findAll("tick");
   ok(tickNodes.length >= 4, `[16] 4 档就有 4 个刻度点（实测 ${tickNodes.length}）`);
+}
+
+section("17. 单档模型用最高档极光能量条替代滑条（无滑条、无刻度、无旋钮、无图标）");
+{
+  const HY4_DEFAULT_HIGH = { id: "hy4-flash", name: "Hy4.1-Flash-AI", reasoning: { defaultEffort: "high", efforts: [{ id: "high", name: "High" }] } };
+  const HY4_NO_DEFAULT = { id: "hy4-flash", name: "Hy4.1-Flash-AI", reasoning: { efforts: [{ id: "high", name: "High" }] } };
+
+  // 1) 当前已是 High：直接显示整条最高档极光条（能量层 + 12 光斑 + 14 星点），滑条/旋钮彻底消失
+  const active = await setup({ host: { model: HY4_DEFAULT_HIGH }, menu: { effortLabel: "High" } });
+  eq(active.react.find("track"), null, "[17] 单档不渲染滑条轨道");
+  eq(active.react.find("knob"), null, "[17] 单档不渲染旋钮");
+  const activeRoot = active.react.find("root");
+  eq(activeRoot.getAttribute("data-single"), "1", "[17] root 标记 data-single=1");
+  eq(activeRoot.getAttribute("data-energy"), "1", "[17] 单档生效 = 最高档能量（极光）");
+  const activeBar = active.react.find("single-bar");
+  ok(activeBar !== null, "[17] 单档渲染一条能量条");
+  eq(activeBar.getAttribute("role"), "button", "[17] 能量条是可访问的 button");
+  eq(activeBar.getAttribute("data-active"), "1", "[17] 能量条处于激活态");
+  eq(activeBar.getAttribute("aria-pressed"), "true", "[17] aria-pressed=true");
+  eq(activeBar.getAttribute("data-level-id"), "high", "[17] 能量条绑定唯一档位 high");
+  eq(activeBar.textContent, "", "[17] 能量条内没有任何文字或 ∞ 等图标");
+  ok(active.internals.CSS.indexOf("∞") === -1, "[17] CSS content 也不含 ∞");
+  ok(active.internals.CSS.indexOf(".ces-single-bar") > 0, "[17] CSS 注入单档能量条样式");
+  eq(active.react.findAll("blob").length, active.internals.AURORA_BLOBS.length, "[17] 生效极光条带齐全部极光光斑");
+  eq(active.react.findAll("particle").length, 14, "[17] 生效极光条带 14 颗游走星点");
+  eq(active.react.find("energy").style.width, "100%", "[17] 能量层铺满整条");
+  eq(active.menu.effortValueEl.style.color, "rgb(146,79,247)", "[17] 单档生效时菜单行文字是最高档紫罗兰");
+  eq(active.menu.seatEffortEl.style.color, "rgb(146,79,247)", "[17] 单档生效时收起态席按钮文字也是紫罗兰");
+  eq(cssValue(active.menu.effortRow, "height"), "auto", "[17] 单档让官方行加高放下第二行能量条");
+  eq(cssValue(active.menu.effortRow, "flexWrap"), "wrap", "[17] 单档允许折行");
+  const singleHost = active.menu.effortRow.querySelector('[data-ces-part="host"]');
+  ok(singleHost !== null && singleHost.getAttribute("data-ces-mode") === "single", "[17] 能量条容器以 single 模式挂在官方行内");
+
+  // 2) 当前是 Default：素灰空胶囊、文字保持官方灰；点击整条立即切到唯一档位 high 并擦入极光
+  const idle = await setup({ host: { model: HY4_NO_DEFAULT }, menu: { effortLabel: "Default" } });
+  const idleBar = idle.react.find("single-bar");
+  eq(idleBar.style.position, "relative", "[17] 单档能量条内联 position:relative（不依赖样式表也不会逃逸）");
+  eq(idleBar.style.overflow, "hidden", "[17] 单档能量条内联 overflow:hidden 裁切极光层");
+  eq(idleBar.style.height, idle.internals.TRACK_HEIGHT + "px", "[17] 单档能量条高度 = 多档轨道高度（" + idle.internals.TRACK_HEIGHT + "px）");
+  eq(idleBar.getAttribute("data-active"), "0", "[17] Default 时能量条是未激活态（素灰）");
+  eq(idleBar.getAttribute("aria-pressed"), "false", "[17] Default 时 aria-pressed=false");
+  eq(idleBar.getAttribute("title").indexOf("点击开启") >= 0, true, "[17] Default 时提示点击开启");
+  eq(idle.react.find("root").getAttribute("data-energy"), "0", "[17] Default 时不出极光");
+  ok(idle.react.find("energy") !== null, "[17] Default 时极光层常驻（透明度 0 隐藏，避免反复重建 WebGL 上下文）");
+  eq(idle.react.find("energy").style.opacity, "var(--ces-energy, 0)", "[17] Default 时极光层透明度跟随 --ces-energy=0");
+  eq(idle.react.find("fill").style.opacity, 0, "[17] Default 时蓝色底层也隐藏（不出纯蓝条、不走宽度收缩）");
+  eq(idle.react.find("stars"), null, "[17] Default 时没有星点");
+  eq(idle.menu.effortValueEl.style.color, "", "[17] Default 时菜单行文字保持官方灰");
+  eq(cssValue(idle.menu.seatEffortEl, "color"), "", "[17] Default 时席按钮文字保持官方灰");
+  idleBar.fire("onClick", {});
+  await settle();
+  eq(idle.host.selects.length, 1, "[17] 点击素灰能量条提交一次档位");
+  eq(idle.host.selects[0].reasoningEffort, "high", "[17] 提交的正是唯一档位 high");
+  const afterBar = idle.react.find("single-bar");
+  eq(afterBar.getAttribute("data-active"), "1", "[17] 提交生效后能量条变为激活态");
+  eq(idle.react.find("root").getAttribute("data-energy"), "1", "[17] 提交生效后开启极光");
+  eq(idle.react.find("root").style["--ces-energy"], "1", "[17] 提交生效后 --ces-energy=1（极光层淡入）");
+  eq(idle.react.find("fill").style.opacity, 1, "[17] 提交生效后蓝色底层同步淡入");
+  ok(idle.react.find("stars") !== null, "[17] 提交生效后星点出现");
+  eq(idle.react.find("energy").getAttribute("data-reveal"), "a", "[17] 开启瞬间播放最高档 2s 擦入动画");
+  eq(idle.menu.effortValueEl.style.color, "rgb(146,79,247)", "[17] 提交生效后菜单行文字变紫罗兰");
+  afterBar.fire("onClick", {});
+  await settle();
+  eq(idle.host.selects.length, 1, "[17] 已在唯一档位时重复点击不重复提交");
+
+  // 3) 键盘 Enter / Space 也能开启
+  const kb = await setup({ host: { model: HY4_NO_DEFAULT }, menu: { effortLabel: "Default" } });
+  kb.react.find("single-bar").fire("onKeyDown", { key: "Enter" });
+  await settle();
+  eq(kb.host.selects.length, 1, "[17] Enter 键在能量条上激活唯一档位");
+  const kbSpace = await setup({ host: { model: HY4_NO_DEFAULT }, menu: { effortLabel: "Default" } });
+  kbSpace.react.find("single-bar").fire("onKeyDown", { key: " " });
+  await settle();
+  eq(kbSpace.host.selects.length, 1, "[17] Space 键在能量条上激活唯一档位");
+
+  // 4) 菜单开着时切换模型：多档滑条 ↔ 单档能量条无缝切换
+  const liveSwitch = await setup({ menu: { effortLabel: "Low" } });
+  const origSnapshot = liveSwitch.host.store.getSnapshot();
+  ok(liveSwitch.react.find("track") !== null, "[17] 起初多档显示滑条");
+  liveSwitch.host.store.set({
+    ...liveSwitch.host.store.getSnapshot(),
+    current: { provider: "deepseek", model: HY4_NO_DEFAULT.id, reasoningEffort: "high" },
+    groups: [{ id: "deepseek", name: "DeepSeek", models: [HY4_NO_DEFAULT] }],
+  });
+  await settle();
+  eq(liveSwitch.react.find("track"), null, "[17] 切到单档模型后滑条被移除");
+  ok(liveSwitch.react.find("single-bar") !== null, "[17] 切到单档模型后能量条出现");
+  liveSwitch.host.store.set(origSnapshot);
+  await settle();
+  ok(liveSwitch.react.find("track") !== null, "[17] 切回多档模型后滑条恢复");
+  eq(liveSwitch.react.find("single-bar"), null, "[17] 切回多档模型后能量条移除");
+
+  // 5) locked（子代理/锁定）与单档 off、减少动态效果
+  const locked = await setup({ host: { model: HY4_NO_DEFAULT }, menu: { effortLabel: "Default" }, props: { locked: true } });
+  const lockedBar = locked.react.find("single-bar");
+  eq(lockedBar.getAttribute("data-locked"), "1", "[17] locked 时能量条标记锁定");
+  lockedBar.fire("onClick", {});
+  await settle();
+  eq(locked.host.selects.length, 0, "[17] locked 时点击能量条不提交");
+
+  const OFF_ONLY = { id: "off-only", name: "OnlyOff", reasoning: { defaultEffort: "off", efforts: [{ id: "off", name: "Off" }] } };
+  const offOne = await setup({ host: { model: OFF_ONLY, effort: "off" }, menu: { effortLabel: "Off" } });
+  eq(offOne.react.find("single-bar").getAttribute("data-active"), "1", "[17] 唯一档是 off 且已生效时能量条为激活态");
+  eq(offOne.react.find("single-bar").getAttribute("data-energy"), "0", "[17] 唯一档是 off 时不出极光");
+  eq(offOne.react.find("root").style["--ces-energy"], "0", "[17] 唯一档是 off 时极光层透明度为 0");
+  eq(offOne.react.find("fill").style.opacity, 0, "[17] 唯一档是 off 时蓝色填充层完全透明（不亮纯蓝条）");
+  eq(offOne.menu.effortValueEl.style.color, "", "[17] 唯一档是 off 时文字保持官方灰");
+
+  const reducedSingle = await setup({ host: { model: HY4_DEFAULT_HIGH }, reducedMotion: true });
+  eq(reducedSingle.react.find("root").getAttribute("data-energy"), "1", "[17] 减少动态效果下单档仍保留静态极光渐变");
+  ok(reducedSingle.react.find("energy") !== null, "[17] 减少动态效果下单档仍挂载极光底色层");
+  eq(reducedSingle.react.find("stars"), null, "[17] 减少动态效果下单档不渲染动态星点");
+}
+
+section("18. 性能：WebGL 程序只编译一次复用；高频拖动按帧合并");
+{
+  function createRafHarness(win) {
+    const queue = new Map();
+    let seq = 0;
+    win.requestAnimationFrame = (cb) => { const id = ++seq; queue.set(id, cb); return id; };
+    win.cancelAnimationFrame = (id) => { queue.delete(id); };
+    return {
+      size: () => queue.size,
+      step(now) {
+        const callbacks = [...queue.values()];
+        queue.clear();
+        for (const cb of callbacks) cb(now);
+      },
+    };
+  }
+
+  // 1) startAurora 资源缓存：同一块 canvas 停掉再起，不重新编译、不查 LINK_STATUS
+  {
+    const s = await setup();
+    const raf = createRafHarness(s.bundle.window);
+    const counts = { compile: 0, linkParam: 0, draw: 0 };
+    const gl = {
+      VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, LINK_STATUS: 3, ARRAY_BUFFER: 4, STATIC_DRAW: 5, TRIANGLES: 6, FLOAT: 7,
+      createProgram: () => ({}), createShader: () => ({}), createBuffer: () => ({}),
+      shaderSource() {}, compileShader() { counts.compile += 1; }, attachShader() {}, deleteShader() {},
+      linkProgram() {}, getProgramParameter() { counts.linkParam += 1; return true; },
+      deleteProgram() { throw new Error("不应在切档/清理时 deleteProgram 销毁常驻程序"); },
+      bindBuffer() {}, bufferData() {}, useProgram() {}, getAttribLocation: () => 0,
+      enableVertexAttribArray() {}, vertexAttribPointer() {}, getUniformLocation: () => ({}),
+      isContextLost: () => false, viewport() {}, uniform2f() {}, uniform1f() {}, uniform3fv() {},
+      drawArrays() { counts.draw += 1; },
+    };
+    let sawPreserveFalse = false;
+    const canvas = {
+      width: 0, height: 0, _rendered: false,
+      getContext(type, attrs) { if (attrs && attrs.preserveDrawingBuffer === false) sawPreserveFalse = true; return type === "webgl" ? gl : null; },
+      hasAttribute() { return this._rendered; },
+      setAttribute() { this._rendered = true; },
+      removeAttribute() { this._rendered = false; },
+    };
+    const trackEl = { clientWidth: 300 };
+    let active = false;
+    const stop1 = s.internals.startAurora(canvas, trackEl, () => active);
+    raf.step(16);
+    eq(counts.compile, 0, "[18] 非极光档（energyOn=false）时不编译任何着色器");
+    eq(counts.draw, 0, "[18] 非极光档不提交 WebGL 绘制（省 GPU）");
+
+    active = true;
+    raf.step(32);
+    eq(counts.compile, 2, "[18] 首次进入极光档只编译一对 GLSL 着色器");
+    eq(counts.linkParam, 1, "[18] 首次进入极光档只同步检查一次 LINK_STATUS");
+    eq(counts.draw, 1, "[18] 开启后正常绘制极光帧");
+    ok(sawPreserveFalse, "[18] WebGL 上下文关闭 preserveDrawingBuffer（省去每帧整幅拷贝）");
+
+    active = false;
+    raf.step(48);
+    active = true;
+    raf.step(64);
+    eq(counts.compile, 2, "[18] 档位来回切换（energyOn false→true）不重编译着色器");
+    eq(counts.linkParam, 1, "[18] 档位来回切换不再同步阻塞查询 LINK_STATUS");
+    eq(counts.draw, 2, "[18] 回到极光档直接恢复绘制");
+
+    stop1();
+    eq(raf.size(), 0, "[18] 清理函数取消动画帧循环（不在后台空转）");
+    const stop2 = s.internals.startAurora(canvas, trackEl, () => true);
+    raf.step(80);
+    eq(counts.compile, 2, "[18] effect 重启后同一块 canvas 复用 WeakMap 缓存的程序");
+    eq(counts.draw, 3, "[18] effect 重启后直接出画面");
+    stop2();
+  }
+
+  // 2) pointermove 按 rAF 合并：一帧内 20 次移动只渲染一次；松手前结算最后一笔并取消待执行帧
+  {
+    const s = await setup();
+    const raf = createRafHarness(s.bundle.window);
+    const node = track(s.react, 0, 300);
+    node.fire("onPointerDown", { clientX: 0, pointerId: 1 });
+    await settle();
+    const downLeft = s.react.find("knob").style.left;
+
+    for (let i = 0; i < 20; i += 1) {
+      track(s.react, 0, 300).fire("onPointerMove", { clientX: 20 + i, pointerId: 1 });
+    }
+    eq(raf.size(), 1, "[18] 一帧内连续 20 次 pointermove 只排队 1 个 rAF 渲染（合并高频鼠标事件）");
+    eq(s.react.find("knob").style.left, downLeft, "[18] rAF 执行前不触发多余的 React 重渲染");
+
+    raf.step(50);
+    await settle();
+    const expectedPct = Math.round(((39 - 14) / 272) * 10000) / 10000;
+    eq(s.react.find("knob").style.left, s.internals.knobOffsetOf(expectedPct), "[18] 合并后的那一帧直接跳到最新指针位置");
+
+    // 再移动一次但故意不跑 rAF 就松手：提交必须取最后的 clientX=290（最右 = max）
+    track(s.react, 0, 300).fire("onPointerMove", { clientX: 290, pointerId: 1 });
+    eq(raf.size(), 1, "[18] 松手前确有未执行的拖动帧");
+    track(s.react, 0, 300).fire("onPointerUp", { clientX: 290, pointerId: 1 });
+    eq(raf.size(), 0, "[18] 松手立即取消未执行的 rAF（避免松手后又跳一下）");
+    await settle();
+    eq(s.host.selects[s.host.selects.length - 1].reasoningEffort, "max", "[18] 松手前未进 rAF 的最后一笔移动也被正确提交（提交到 max）");
+  }
 }
 
 /* ══════════════════════════════════════════════════════════════════════ */
