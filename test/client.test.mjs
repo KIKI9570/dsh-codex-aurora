@@ -1408,7 +1408,7 @@ section("21. 启动不显示 Default 档 & 最高档思考等级文字稳定紫�
 
 section("22. 收起态档位文字压过皮肤 !important 规则 & 原内联样式完整还原");
 {
-  // 复刻用户现场：WorkBuddy 皮肤 <style data-dsh-skin="workbuddy-skin"> 里写了
+  // 复刻用户现场：外观皮肤的 <style data-dsh-skin="theme"> 里写了
   //   ._9r0rkG_triggerCaption { color: var(--dsw-alias-link) !important; }
   // 作者源优先级：样式表 !important > 普通内联样式；内联 !important > 任何选择器的样式表 !important。
   function resolveAuthorColor(inlineColor, inlinePriority, sheetRule) {
