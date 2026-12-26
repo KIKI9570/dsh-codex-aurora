@@ -967,7 +967,19 @@ section("17. 单档模型用最高档极光能量条替代滑条（无滑条、�
   ok(singleHost !== null && singleHost.getAttribute("data-ces-mode") === "single", "[17] 能量条容器以 single 模式挂在官方行内");
 
   // 2) 当前是 Default：素灰空胶囊、文字保持官方灰；点击整条立即切到唯一档位 high 并擦入极光
-  const idle = await setup({ host: { model: HY4_NO_DEFAULT }, menu: { effortLabel: "Default" } });
+  // 启动补选若被宿主拒绝（第一次 select 失败），能量条退回素灰待机，且不循环重试；手动点击/按键仍可开启。
+  function failFirstSelect() {
+    let failed = false;
+    return (sel, store) => {
+      if (!failed) {
+        failed = true;
+        return { ok: false, error: { message: "模拟启动补选被拒" } };
+      }
+      store.set({ ...store.getSnapshot(), current: { ...store.getSnapshot().current, reasoningEffort: sel.reasoningEffort } });
+      return { ok: true };
+    };
+  }
+  const idle = await setup({ host: { model: HY4_NO_DEFAULT, select: failFirstSelect() }, menu: { effortLabel: "Default" } });
   const idleBar = idle.react.find("single-bar");
   eq(idleBar.style.position, "relative", "[17] 单档能量条内联 position:relative（不依赖样式表也不会逃逸）");
   eq(idleBar.style.overflow, "hidden", "[17] 单档能量条内联 overflow:hidden 裁切极光层");
@@ -982,31 +994,34 @@ section("17. 单档模型用最高档极光能量条替代滑条（无滑条、�
   eq(idle.react.find("stars"), null, "[17] Default 时没有星点");
   eq(idle.menu.effortValueEl.style.color, "", "[17] Default 时菜单行文字保持官方灰");
   eq(cssValue(idle.menu.seatEffortEl, "color"), "", "[17] Default 时席按钮文字保持官方灰");
+  eq(idle.host.selects.length, 1, "[17] 启动自动补选失败时不反复重试（只尝试一次）");
+  const revealBeforeClick = idle.react.find("energy").getAttribute("data-reveal");
   idleBar.fire("onClick", {});
   await settle();
-  eq(idle.host.selects.length, 1, "[17] 点击素灰能量条提交一次档位");
-  eq(idle.host.selects[0].reasoningEffort, "high", "[17] 提交的正是唯一档位 high");
+  eq(idle.host.selects.length, 2, "[17] 点击素灰能量条提交一次档位");
+  eq(idle.host.selects[1].reasoningEffort, "high", "[17] 提交的正是唯一档位 high");
   const afterBar = idle.react.find("single-bar");
   eq(afterBar.getAttribute("data-active"), "1", "[17] 提交生效后能量条变为激活态");
   eq(idle.react.find("root").getAttribute("data-energy"), "1", "[17] 提交生效后开启极光");
   eq(idle.react.find("root").style["--ces-energy"], "1", "[17] 提交生效后 --ces-energy=1（极光层淡入）");
   eq(idle.react.find("fill").style.opacity, 1, "[17] 提交生效后蓝色底层同步淡入");
   ok(idle.react.find("stars") !== null, "[17] 提交生效后星点出现");
-  eq(idle.react.find("energy").getAttribute("data-reveal"), "a", "[17] 开启瞬间播放最高档 2s 擦入动画");
+  ok(["a", "b"].indexOf(idle.react.find("energy").getAttribute("data-reveal")) >= 0
+    && idle.react.find("energy").getAttribute("data-reveal") !== revealBeforeClick, "[17] 开启瞬间翻转 a/b 重新播放最高档 2s 擦入动画");
   eq(idle.menu.effortValueEl.style.color, "rgb(146,79,247)", "[17] 提交生效后菜单行文字变紫罗兰");
   afterBar.fire("onClick", {});
   await settle();
-  eq(idle.host.selects.length, 1, "[17] 已在唯一档位时重复点击不重复提交");
+  eq(idle.host.selects.length, 2, "[17] 已在唯一档位时重复点击不重复提交");
 
   // 3) 键盘 Enter / Space 也能开启
-  const kb = await setup({ host: { model: HY4_NO_DEFAULT }, menu: { effortLabel: "Default" } });
+  const kb = await setup({ host: { model: HY4_NO_DEFAULT, select: failFirstSelect() }, menu: { effortLabel: "Default" } });
   kb.react.find("single-bar").fire("onKeyDown", { key: "Enter" });
   await settle();
-  eq(kb.host.selects.length, 1, "[17] Enter 键在能量条上激活唯一档位");
-  const kbSpace = await setup({ host: { model: HY4_NO_DEFAULT }, menu: { effortLabel: "Default" } });
+  eq(kb.host.selects.length, 2, "[17] Enter 键在能量条上激活唯一档位");
+  const kbSpace = await setup({ host: { model: HY4_NO_DEFAULT, select: failFirstSelect() }, menu: { effortLabel: "Default" } });
   kbSpace.react.find("single-bar").fire("onKeyDown", { key: " " });
   await settle();
-  eq(kbSpace.host.selects.length, 1, "[17] Space 键在能量条上激活唯一档位");
+  eq(kbSpace.host.selects.length, 2, "[17] Space 键在能量条上激活唯一档位");
 
   // 4) 菜单开着时切换模型：多档滑条 ↔ 单档能量条无缝切换
   const liveSwitch = await setup({ menu: { effortLabel: "Low" } });
@@ -1149,7 +1164,323 @@ section("18. 性能：WebGL 程序只编译一次复用；高频拖动按帧合�
   }
 }
 
-/* ══════════════════════════════════════════════════════════════════════ */
+section("20. Codex 对齐修复：Off 看模型、Default 不冒充、单档放行 Esc、官方忙锁滑条、卸载清样式");
+{
+  // 1) Off 档完全由模型声明决定：不声明就没有；声明了就有。
+  {
+    const NO_OFF = {
+      id: "no-off", name: "NoOff",
+      reasoning: { defaultEffort: "high", efforts: [{ id: "low", name: "Low" }, { id: "high", name: "High" }, { id: "max", name: "Max" }] },
+    };
+    const s = await setup({ host: { model: NO_OFF, effort: "high" } });
+    eq(s.react.findAll("tick").length, 3, "[20] 模型不支持 off 时滑条只有 3 档（不硬加 off）");
+    track(s.react, 0, 300).fire("onPointerDown", { clientX: 0, pointerId: 1 });
+    track(s.react, 0, 300).fire("onPointerUp", { clientX: 0, pointerId: 1 });
+    await settle();
+    eq(s.host.selects[s.host.selects.length - 1].reasoningEffort, "low", "[20] 不支持 off 的模型最左端提交的是 low 而不是 off");
+
+    const withOff = await setup();
+    eq(withOff.react.findAll("tick").length, 4, "[20] 模型支持 off 时保留 off 档（4 档）");
+  }
+
+  // 2) 不显示 Default 档；Default 补选失败时的兜底态是素灰起点，点选后走 Codex 蓝填充。
+  {
+    const MULTI_NO_DEFAULT = {
+      id: "multi-nd", name: "MultiND",
+      reasoning: { efforts: [{ id: "low", name: "Low" }, { id: "high", name: "High" }, { id: "max", name: "Max" }] },
+    };
+    let rejectOnce = false;
+    const s = await setup({
+      host: {
+        model: MULTI_NO_DEFAULT,
+        select(sel, store) {
+          if (!rejectOnce) {
+            rejectOnce = true;
+            return { ok: false, error: { message: "拒绝自动补选" } };
+          }
+          store.set({ ...store.getSnapshot(), current: { ...store.getSnapshot().current, reasoningEffort: sel.reasoningEffort } });
+          return { ok: true };
+        },
+      },
+      menu: { effortLabel: "Default" },
+    });
+    eq(s.react.findAll("tick").length, 3, "[20] 没有多出 Default 刻度（仍是模型本身的 3 档）");
+    const t0 = track(s.react, 0, 300);
+    eq(t0.getAttribute("data-active"), "0", "[20] 未指定档位的 Default 态轨道 data-active=0（不冒充第 0 档）");
+    eq(s.react.find("fill").style.opacity, 0, "[20] Default 态蓝色填充层透明度为 0（素灰轨道）");
+    eq(t0.getAttribute("aria-valuetext"), "", "[20] Default 态 aria-valuetext 为空，不把 Low 说成当前档位");
+    eq(s.menu.effortValueEl.style.color, "", "[20] Default 态菜单行文字不染蓝");
+
+    t0.fire("onPointerDown", { clientX: 0, pointerId: 1 });
+    t0.fire("onPointerMove", { clientX: 150, pointerId: 1 });
+    await settle();
+    eq(s.react.find("fill").style.opacity, 1, "[20] 从 Default 拖动时蓝色填充立刻出现（无额外动画分支）");
+    t0.fire("onPointerUp", { clientX: 150, pointerId: 1 });
+    await settle();
+    eq(s.host.selects.length, 2, "[20] 兜底灰态下拖动松手只再提交一次真实档位（启动补选失败未重试）");
+    ok(["low", "high", "max"].includes(s.host.selects[1].reasoningEffort), "[20] 提交的是模型真实档位而非 Default 哨兵值");
+    eq(s.react.find("track").getAttribute("data-active"), "1", "[20] 选定真实档位后轨道 data-active=1");
+  }
+
+  // 3) 单档能量条不吞 Esc / Tab / 方向键；Enter 仍开启。
+  {
+    const HY4 = { id: "hy4", name: "Hy4", reasoning: { efforts: [{ id: "high", name: "High" }] } };
+    let rejectHy4 = false;
+    const s = await setup({
+      host: {
+        model: HY4,
+        select(sel, store) {
+          if (!rejectHy4) {
+            rejectHy4 = true;
+            return { ok: false, error: { message: "拒绝自动补选" } };
+          }
+          store.set({ ...store.getSnapshot(), current: { ...store.getSnapshot().current, reasoningEffort: sel.reasoningEffort } });
+          return { ok: true };
+        },
+      },
+      menu: { effortLabel: "Default" },
+    });
+    for (const key of ["Escape", "Tab", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]) {
+      let stopped = false;
+      let prevented = false;
+      s.react.find("single-bar").fire("onKeyDown", {
+        key,
+        stopPropagation() { stopped = true; },
+        preventDefault() { prevented = true; },
+      });
+      eq(stopped, false, `[20] 单档能量条不拦截 ${key}（不 stopPropagation）`);
+      eq(prevented, false, `[20] 单档能量条对 ${key} 不 preventDefault`);
+    }
+    const selectsAfterKeys = s.host.selects.length;
+    eq(selectsAfterKeys, 1, "[20] Esc/Tab/方向键不触发提交（唯一一次为启动自动补选）");
+
+    let enterStopped = false;
+    s.react.find("single-bar").fire("onKeyDown", {
+      key: "Enter",
+      stopPropagation() { enterStopped = true; },
+      preventDefault() {},
+    });
+    await settle();
+    eq(s.host.selects.length, selectsAfterKeys + 1, "[20] 单档能量条 Enter 仍正常激活档位");
+    eq(enterStopped, true, "[20] 单档能量条 Enter 仍 stopPropagation 防止冒泡触发父行");
+  }
+
+  // 4) 官方外部忙碌（store.pending / status==='selecting'）时锁住多档滑条与单档能量条，忙完恢复。
+  {
+    const s = await setup({ host: { effort: "high" } });
+    const base = s.host.store.getSnapshot();
+    s.host.store.set({ ...base, status: "selecting", pending: { provider: "deepseek", model: base.current.model, reasoningEffort: "max" } });
+    await settle();
+    eq(s.react.find("track").getAttribute("data-locked"), "1", "[20] 官方 status=selecting 时滑条标记 data-locked=1");
+    track(s.react, 0, 300).fire("onPointerDown", { clientX: 290, pointerId: 1 });
+    track(s.react, 0, 300).fire("onPointerUp", { clientX: 290, pointerId: 1 });
+    track(s.react, 0, 300).fire("onKeyDown", { key: "End", stopPropagation() {}, preventDefault() {} });
+    await settle();
+    eq(s.host.selects.length, 0, "[20] 官方忙碌时拖动/点击/键盘均不提交档位");
+
+    s.host.store.set({ ...base, status: "ready", pending: null });
+    await settle();
+    eq(s.react.find("track").getAttribute("data-locked"), "0", "[20] 官方忙完恢复后 data-locked=0");
+    track(s.react, 0, 300).fire("onPointerDown", { clientX: 290, pointerId: 1 });
+    track(s.react, 0, 300).fire("onPointerUp", { clientX: 290, pointerId: 1 });
+    await settle();
+    eq(s.host.selects.length, 1, "[20] 官方忙完后滑条恢复可提交");
+
+    const HY4 = { id: "hy4", name: "Hy4", reasoning: { efforts: [{ id: "high", name: "High" }] } };
+    const s1 = await setup({ host: { model: HY4 }, menu: { effortLabel: "Default" } });
+    const base1 = s1.host.store.getSnapshot();
+    s1.host.store.set({ ...base1, status: "selecting", pending: { provider: "deepseek", model: HY4.id } });
+    await settle();
+    eq(s1.react.find("single-bar").getAttribute("data-locked"), "1", "[20] 官方忙碌时单档能量条 data-locked=1");
+    const beforeSingleBusyClick = s1.host.selects.length;
+    s1.react.find("single-bar").fire("onClick", {});
+    await settle();
+    eq(s1.host.selects.length, beforeSingleBusyClick, "[20] 官方忙碌时单档能量条点击不提交");
+  }
+
+  // 5) 干净卸载：样式挂在 fiber effect 上，effect 清理时移除 <style>；组件卸载移除行内容器。
+  {
+    const document = createDocument();
+    createOfficialMenu(document, {});
+    const bundle = loadBundle(BUNDLE, document, {});
+    const host = createFakeHost({});
+    eq(document.querySelectorAll('style[data-plugin-css="dsh-codex-aurora"]').length, 0, "[20] 仅加载 bundle 模块尚未 apply 时不往 head 塞样式");
+
+    const cleanups = [];
+    const ctx = Object.assign({}, host.ctx, {
+      effect(fn) {
+        const cleanup = fn();
+        cleanups.push(typeof cleanup === "function" ? cleanup : () => {});
+        return () => {};
+      },
+    });
+    bundle.plugin.apply(ctx);
+    bundle.plugin.apply(ctx);
+    eq(document.querySelectorAll('style[data-plugin-css="dsh-codex-aurora"]').length, 1, "[20] apply 后样式挂载且幂等（重复 apply 也只有一份）");
+    for (const fn of cleanups) fn();
+    eq(document.querySelectorAll('style[data-plugin-css="dsh-codex-aurora"]').length, 0, "[20] fiber effect 清理后 <style> 标签被移除，无样式残留");
+
+    bundle.plugin.apply(host.ctx);
+    eq(document.querySelectorAll('style[data-plugin-css="dsh-codex-aurora"]').length, 1, "[20] 精简宿主（无 ctx.effect）兜底挂载正常");
+    bundle.plugin.__internals.uninstallStyles();
+    eq(document.querySelectorAll('style[data-plugin-css="dsh-codex-aurora"]').length, 0, "[20] uninstallStyles 手动清理同样干净");
+
+    const s = await setup();
+    ok(s.menu.effortRow.querySelector('[data-ces-part="host"]') !== null, "[20] 挂载后官方行内有插件容器");
+    s.react.unmount();
+    eq(s.menu.effortRow.querySelector('[data-ces-part="host"]'), null, "[20] 卸载后官方行内插件容器被移除");
+  }
+}
+
+section("21. 启动不显示 Default 档 & 最高档思考等级文字稳定紫色");
+{
+  const { internals } = await setup();
+  eq(internals.pickStartupLevel([{ id: "low" }, { id: "medium" }, { id: "high" }]), "medium", "[21] 启动补选优先 medium（Codex 常用默认）");
+  eq(internals.pickStartupLevel([{ id: "off" }, { id: "low" }, { id: "high" }]), "high", "[21] 无 medium 时补选 high（且不选 off）");
+  eq(internals.pickStartupLevel([{ id: "off" }, { id: "minimal" }, { id: "low" }]), "minimal", "[21] 无 medium/high 时补选第一个非 off 档");
+
+  const NO_DEF_MED = {
+    id: "m-no-def",
+    name: "M-No-Default",
+    reasoning: { efforts: [{ id: "low", name: "Low" }, { id: "medium", name: "Medium" }, { id: "high", name: "High" }] },
+  };
+  const s = await setup({ host: { model: NO_DEF_MED }, menu: { effortLabel: "Default" } });
+  eq(s.host.selects.length, 1, "[21] 启动时模型无 defaultEffort 且未设档位 → 自动提交一次具体档位");
+  eq(s.host.store.getSnapshot().current.reasoningEffort, "medium", "[21] 会话真实生效档位变为 medium（不是伪造文字）");
+  eq(s.react.find("track").getAttribute("data-active"), "1", "[21] 滑条直接处于激活态，不显示 Default 素灰态");
+  eq(cssValue(s.menu.effortValueEl, "color"), "rgb(2,103,204)", "[21] 非最高档文字正常为蓝");
+
+  // 用户自己改档后不再干预，也不会在会话被外部重置时二次抢选
+  track(s.react).fire("onKeyDown", { key: "Home", stopPropagation() {}, preventDefault() {} });
+  await settle();
+  eq(s.host.store.getSnapshot().current.reasoningEffort, "low", "[21] 启动后用户可自由改档（Home → low）");
+  const afterUserSelects = s.host.selects.length;
+  s.host.store.set({ ...s.host.store.getSnapshot(), current: { provider: "deepseek", model: NO_DEF_MED.id } });
+  await settle();
+  eq(s.host.selects.length, afterUserSelects, "[21] 同模型后续不再自动补选、不覆盖用户选择");
+
+  // 模型本身有 defaultEffort（或会话已显式设置）时不做多余写入
+  const normal = await setup();
+  eq(normal.host.selects.length, 0, "[21] 已有 defaultEffort 的模型启动时不额外写配置");
+
+  const NO_DEF_HIGH = {
+    id: "m-only-high",
+    name: "OnlyHigh",
+    reasoning: { efforts: [{ id: "off", name: "Off" }, { id: "high", name: "High" }] },
+  };
+  const sHigh = await setup({ host: { model: NO_DEF_HIGH }, menu: { effortLabel: "Default" } });
+  eq(sHigh.host.store.getSnapshot().current.reasoningEffort, "high", "[21] 无 medium 的模型启动落到 high");
+
+  // 最高档文字紫色：选到最高档 → 官方抹内联色 / 换节点都不掉 → 离开恢复 → 卸载干净
+  const maxS = await setup({ menu: { effortLabel: "High" } });
+  track(maxS.react).fire("onKeyDown", { key: "End", stopPropagation() {}, preventDefault() {} });
+  await settle();
+  eq(maxS.host.store.getSnapshot().current.reasoningEffort, "max", "[21] End 键选到最高档 max");
+  eq(cssValue(maxS.menu.effortValueEl, "color"), "rgb(146,79,247)", "[21] 最高档菜单档位文字为紫罗兰 #924FF7");
+  eq(cssValue(maxS.menu.seatEffortEl, "color"), "rgb(146,79,247)", "[21] 最高档收起态席按钮档位文字也为紫罗兰");
+
+  // 官方提交后 React 重渲染把内联 color 清空
+  maxS.menu.effortValueEl.style.color = "";
+  maxS.bundle.flushObservers();
+  await settle();
+  eq(cssValue(maxS.menu.effortValueEl, "color"), "rgb(146,79,247)", "[21] 官方重渲染抹掉内联色后，桥扫描自动补回最高档紫色");
+
+  // 官方换成新的 cellValue 节点
+  const newValue = maxS.document.createElement("span");
+  newValue.className = "cellValue";
+  newValue.textContent = "Max";
+  maxS.menu.effortRow.removeChild(maxS.menu.effortValueEl);
+  maxS.menu.effortRow.appendChild(newValue);
+  maxS.bundle.flushObservers();
+  await settle();
+  eq(cssValue(newValue, "color"), "rgb(146,79,247)", "[21] 官方换成新 cellValue 节点后新节点同样立即为紫色");
+
+  // 离开最高档恢复非紫，再回到最高档恢复紫，卸载后颜色完整还原
+  track(maxS.react).fire("onKeyDown", { key: "ArrowLeft", stopPropagation() {}, preventDefault() {} });
+  await settle();
+  eq(cssValue(newValue, "color"), "rgb(2,103,204)", "[21] 离开最高档后档位文字恢复蓝色（不残留紫）");
+  track(maxS.react).fire("onKeyDown", { key: "End", stopPropagation() {}, preventDefault() {} });
+  await settle();
+  eq(cssValue(newValue, "color"), "rgb(146,79,247)", "[21] 再次回到最高档恢复紫罗兰");
+  maxS.react.unmount();
+  eq(cssValue(newValue, "color"), "", "[21] 卸载插件后档位文字颜色完整还原，无残留");
+}
+
+section("22. 收起态档位文字压过皮肤 !important 规则 & 原内联样式完整还原");
+{
+  // 复刻用户现场：WorkBuddy 皮肤 <style data-dsh-skin="workbuddy-skin"> 里写了
+  //   ._9r0rkG_triggerCaption { color: var(--dsw-alias-link) !important; }
+  // 作者源优先级：样式表 !important > 普通内联样式；内联 !important > 任何选择器的样式表 !important。
+  function resolveAuthorColor(inlineColor, inlinePriority, sheetRule) {
+    if (inlineColor) {
+      if (inlinePriority === "important") return inlineColor; // 内联优先级视为 (1,0,0,0)，压过皮肤任意 specificity 的 !important
+      if (!sheetRule.important) return inlineColor;
+    }
+    return sheetRule.color;
+  }
+  const skinRule = { selector: "._9r0rkG_triggerCaption", important: true, color: "rgb(39,77,56)" };
+  eq(resolveAuthorColor("rgb(146,79,247)", "", skinRule), "rgb(39,77,56)", "[22] 复现根因：普通内联紫色会被皮肤 !important 规则盖成深色");
+
+  const maxS = await setup({ menu: { effortLabel: "High" } });
+  track(maxS.react).fire("onKeyDown", { key: "End", stopPropagation() {}, preventDefault() {} });
+  await settle();
+  const seatStyle = maxS.menu.seatEffortEl.style;
+  eq(cssValue(maxS.menu.seatEffortEl, "color"), "rgb(146,79,247)", "[22] 最高档收起态 Max 内联色为紫罗兰");
+  eq(seatStyle.getPropertyPriority("color"), "important", "[22] 收起态 Max 内联色带 !important 优先级");
+  eq(resolveAuthorColor(seatStyle.getPropertyValue("color"), seatStyle.getPropertyPriority("color"), skinRule), "rgb(146,79,247)", "[22] 在皮肤 !important 规则下实际生效的计算色为紫色");
+  eq(cssValue(maxS.menu.effortValueEl, "color"), "rgb(146,79,247)", "[22] 菜单行 Max 同样为紫色");
+  eq(maxS.menu.effortValueEl.style.getPropertyPriority("color"), "important", "[22] 菜单行 Max 内联色同样带 !important");
+
+  // 离开最高档回到非紫时去掉内联 important（不残留紫色/important 标记）
+  track(maxS.react).fire("onKeyDown", { key: "ArrowLeft", stopPropagation() {}, preventDefault() {} });
+  await settle();
+  eq(cssValue(maxS.menu.seatEffortEl, "color"), "rgb(2,103,204)", "[22] 离开最高档席文字恢复蓝色");
+  eq(seatStyle.getPropertyPriority("color"), "important", "[22] 蓝色内联同样带 important 防皮肤覆盖");
+  maxS.react.unmount();
+  eq(cssValue(maxS.menu.seatEffortEl, "color"), "", "[22] 卸载后席文字内联色清空");
+  eq(seatStyle.getPropertyPriority("color"), "", "[22] 卸载后席文字内联 important 优先级一并清除");
+
+  // 原本就有内联色（含重要级与普通级）：Default/off 态与卸载都按原样还原，不串色、不留 important
+  const presetDoc = createDocument();
+  const presetMenu = createOfficialMenu(presetDoc, { open: true, effortLabel: "Off" });
+  presetMenu.seatEffortEl.style.setProperty("color", "rgb(10,20,30)", "important");
+  presetMenu.effortValueEl.style.setProperty("color", "rgb(11,22,33)", "");
+  const presetBundle = loadBundle(BUNDLE, presetDoc, {});
+  const presetHost = createFakeHost({ effort: "off" });
+  presetBundle.plugin.apply(presetHost.ctx);
+  const presetEntry = presetHost.registered[0];
+  presetBundle.react.mount(presetEntry.Component, { sessionId: "s-preset" }, presetMenu.composer);
+  await settle();
+  eq(presetMenu.seatEffortEl.style.getPropertyValue("color"), "rgb(10,20,30)", "[22] off 档不改席文字原本内联色");
+  eq(presetMenu.seatEffortEl.style.getPropertyPriority("color"), "important", "[22] off 档保留席文字原 important 优先级");
+  presetMenu.seatEffortEl.textContent = "Max";
+  presetMenu.effortValueEl.textContent = "Max";
+  presetBundle.flushObservers();
+  presetHost.store.set({
+    ...presetHost.store.getSnapshot(),
+    current: { provider: "deepseek", model: "deepseek-v41-flash", reasoningEffort: "max" },
+  });
+  await settle();
+  eq(presetMenu.seatEffortEl.style.getPropertyValue("color"), "rgb(146,79,247)", "[22] 切到 Max 后紫色覆盖原内联色");
+  presetBundle.react.unmount();
+  eq(presetMenu.seatEffortEl.style.getPropertyValue("color"), "rgb(10,20,30)", "[22] 卸载后席文字还原成用户原内联色值");
+  eq(presetMenu.seatEffortEl.style.getPropertyPriority("color"), "important", "[22] 卸载后席文字原 important 优先级原样还原");
+  eq(presetMenu.effortValueEl.style.getPropertyValue("color"), "rgb(11,22,33)", "[22] 卸载后菜单数值文字原内联色值还原");
+  eq(presetMenu.effortValueEl.style.getPropertyPriority("color"), "", "[22] 卸载后菜单数值文字不残留 important");
+
+  // 极端情况：模型名本身就叫 "Max"（triggerLabel 文字也是 Max）→ 只染 triggerCaption，不染模型名
+  const MAX_NAMED = {
+    id: "model-called-max",
+    name: "Max",
+    reasoning: { defaultEffort: "high", efforts: [{ id: "high", name: "High" }, { id: "max", name: "Max" }] },
+  };
+  const named = await setup({
+    host: { model: MAX_NAMED, effort: "max" },
+    menu: { modelLabel: "Max", effortLabel: "Max" },
+  });
+  eq(cssValue(named.menu.seatLabelEl, "color"), "", "[22] 模型名恰好叫 Max 时模型名文字不被误染色");
+  eq(cssValue(named.menu.seatEffortEl, "color"), "rgb(146,79,247)", "[22] 模型名恰好叫 Max 时档位段 triggerCaption 正确染紫");
+}
 
 console.log(`\n${failed === 0 ? "全部通过 ✅" : "有失败 ❌"} （${passed} 项通过，${failed} 项失败）`);
 if (failed > 0) {

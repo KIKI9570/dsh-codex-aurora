@@ -35,13 +35,63 @@ function matches(node, selector) {
   return true;
 }
 
+/** 接近真实 CSSStyleDeclaration 的假 style：支持 value + priority（important），方法不占枚举键。 */
+function makeStyleDecl(initial) {
+  const store = Object.assign(Object.create(null), initial);
+  const priorities = Object.create(null);
+  const target = {};
+  const defineProp = (name) => {
+    Object.defineProperty(target, name, {
+      enumerable: true,
+      get() { return store[name] ?? ""; },
+      set(v) {
+        // 与浏览器 CSSOM 一致：style.xxx = v 等价于 setProperty(xxx, v)（优先级一并清空）
+        if (v === undefined || v === null || v === "") delete store[name];
+        else store[name] = String(v);
+        priorities[name] = "";
+      },
+    });
+  };
+  for (const key of Object.keys(store)) defineProp(key);
+  Object.defineProperties(target, {
+    setProperty: {
+      enumerable: false,
+      value(name, value, priority) {
+        if (!(name in store) && !(name in target)) defineProp(name);
+        if (value === undefined || value === null || value === "") delete store[name];
+        else store[name] = String(value);
+        priorities[name] = value ? String(priority || "").toLowerCase() : "";
+      },
+    },
+    getPropertyValue: {
+      enumerable: false,
+      value(name) { return store[name] ?? ""; },
+    },
+    getPropertyPriority: {
+      enumerable: false,
+      value(name) { return priorities[name] ?? ""; },
+    },
+    removeProperty: {
+      enumerable: false,
+      value(name) {
+        const old = store[name] ?? "";
+        delete store[name];
+        priorities[name] = "";
+        if (!(name in target)) defineProp(name);
+        return old;
+      },
+    },
+  });
+  return target;
+}
+
 class FakeNode {
   constructor(tagName) {
     this.tagName = String(tagName).toUpperCase();
     this.attributes = new Map();
     this.children = [];
     this.parentNode = null;
-    this.style = {};
+    this.style = makeStyleDecl({});
     this._text = undefined;
     this.handlers = {};
     this.listeners = new Map();
@@ -207,12 +257,12 @@ export function createOfficialMenu(document, options = {}) {
   seat.setAttribute("aria-haspopup", "menu");
   seat.setAttribute("aria-expanded", options.open === false ? "false" : "true");
   seat.setAttribute("aria-controls", "model-menu");
-  // 官方席按钮上就是这两段文字：模型名 + 当前档位名（后者官方用哈希 class，我按文字认它）
+  // 官方席按钮上就是这两段文字：模型名 + 当前档位名（官方真实 class 是哈希前缀 triggerCaption）
   const seatModelSpan = new FakeNode("span");
   seatModelSpan.className = "wq12jW_triggerLabel";
   seatModelSpan.textContent = options.modelLabel ?? "DeepSeek-V41-Flash";
   const seatEffortSpan = new FakeNode("span");
-  seatEffortSpan.className = "wq12jW_triggerEffort";
+  seatEffortSpan.className = "wq12jW_triggerCaption";
   seatEffortSpan.textContent = options.effortLabel ?? "High";
   seat.appendChild(seatModelSpan);
   seat.appendChild(seatEffortSpan);
@@ -417,7 +467,7 @@ export function createReactStub() {
     for (const key of Object.keys(props)) {
       if (key === "children") continue;
       const value = props[key];
-      if (key === "style") { node.style = Object.assign({}, value); continue; }
+      if (key === "style") { node.style = makeStyleDecl(value); continue; }
       if (key === "ref") {
         if (typeof value === "function") value(node);
         else if (value && typeof value === "object") value.current = node;
